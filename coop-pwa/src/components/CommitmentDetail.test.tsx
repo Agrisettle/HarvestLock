@@ -218,3 +218,40 @@ describe("CommitmentDetail's claim action", () => {
     expect(screen.getByText(/something went wrong/)).toBeInTheDocument();
   });
 });
+
+describe("CommitmentDetail's keyboard focus around a claim (#81)", () => {
+  const open = String(Math.floor(Date.now() / 1000) + 3600);
+  const claimable = { ...baseCommitment, advance1_deadline: open };
+  const detail = (over: Partial<Parameters<typeof CommitmentDetail>[0]> = {}) => (
+    <CommitmentDetail
+      commitment={claimable}
+      contractId="CXXX"
+      {...noopProps}
+      walletAddress={baseCommitment.cooperative}
+      {...over}
+    />
+  );
+
+  it("moves focus to the tranche table when the claimed button goes away", () => {
+    const { rerender } = render(detail());
+    screen.getByRole("button", { name: "Claim" }).focus();
+    rerender(detail({ claimingTranche: 1 }));
+    rerender(detail({ commitment: { ...claimable, advance1_claimed: true } }));
+    expect(screen.getByRole("region", { name: "Tranche schedule" })).toHaveFocus();
+  });
+
+  it("leaves focus alone when the user has moved on while the claim ran", () => {
+    const { rerender } = render(detail());
+    screen.getByRole("button", { name: "Claim" }).focus();
+    rerender(detail({ claimingTranche: 1 }));
+    const elsewhere = screen.getAllByRole("button", { name: "Copy" })[0]!;
+    elsewhere.focus();
+    rerender(detail({ commitment: { ...claimable, advance1_claimed: true } }));
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("does not take focus when the page first loads", () => {
+    render(detail());
+    expect(document.body).toHaveFocus();
+  });
+});

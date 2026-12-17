@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
@@ -103,6 +103,22 @@ export function CommitmentDetail({
   // produce an on-chain auth rejection, so it's hidden instead.
   const isCooperative = walletAddress !== null && walletAddress === commitment.cooperative;
 
+  // A claim disables its button and then removes it, which would drop
+  // keyboard focus to <body>. Park focus on the tranche table instead, so Tab
+  // carries on from the row that changed -- unless the user has already moved
+  // on to something else while the claim was running.
+  const tranchesRef = useRef<HTMLDivElement>(null);
+  const wasClaiming = useRef(false);
+  useEffect(() => {
+    if (claimingTranche !== null) {
+      wasClaiming.current = true;
+      return;
+    }
+    if (!wasClaiming.current) return;
+    wasClaiming.current = false;
+    if (document.activeElement === document.body) tranchesRef.current?.focus();
+  }, [claimingTranche]);
+
   return (
     <div className="card">
       <div className="detail-header">
@@ -162,7 +178,7 @@ export function CommitmentDetail({
 
       {claimError && <div className="error-banner" role="alert">{claimError}</div>}
 
-      <div className="tranches-scroll" role="region" aria-label={t("detail.trancheSchedule")} tabIndex={0}>
+      <div ref={tranchesRef} className="tranches-scroll" role="region" aria-label={t("detail.trancheSchedule")} tabIndex={0}>
         <table className="tranches">
           <thead>
             <tr>
