@@ -491,7 +491,7 @@ table.allocation-table th {
 
 .address-chip-copy {
   background: transparent;
-  border: 1px solid var(--void-line);
+  border: 1px solid var(--bone-faint);
   color: var(--bone-faint);
   border-radius: 4px;
   padding: 1px 6px;
@@ -502,7 +502,7 @@ table.allocation-table th {
 }
 
 .address-chip-copy:hover {
-  border-color: var(--pine);
+  border-color: var(--gold);
   color: var(--bone);
 }
 

@@ -253,6 +253,13 @@ main {
   border-radius: 6px;
 }
 
+/* The browser's default placeholder grey is about 4.1:1 on --void, under the
+   4.5:1 WCAG AA asks for. */
+.reassign-form input::placeholder {
+  color: var(--bone-dim);
+  opacity: 1;
+}
+
 .create-commitment-form {
   display: flex;
   flex-direction: column;
