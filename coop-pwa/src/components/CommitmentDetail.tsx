@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
@@ -119,6 +119,11 @@ export function CommitmentDetail({
     if (document.activeElement === document.body) tranchesRef.current?.focus();
   }, [claimingTranche]);
 
+  // Both advances can be open at once, and two buttons that only say "Claim"
+  // can't be told apart out of the table. Each is described by its row's first
+  // cell, so a screen reader announces "Claim, Advance 1".
+  const id = useId();
+
   return (
     <div className="card">
       <div className="detail-header">
@@ -191,7 +196,7 @@ export function CommitmentDetail({
           </thead>
           <tbody>
             <tr>
-              <td>{t("detail.advance1")}</td>
+              <td id={`${id}-advance1`}>{t("detail.advance1")}</td>
               <td>{formatBps(commitment.advance1_bps, percentFormatter, t)}</td>
               <td>{formatDeadline(commitment.advance1_deadline, deadlineFormatter, t)}</td>
               <td>{claimState(commitment.advance1_claimed, commitment.advance1_expired, t)}</td>
@@ -199,7 +204,10 @@ export function CommitmentDetail({
                 <td>
                   {canClaim(commitment.advance1_deadline, commitment.advance1_claimed, commitment.advance1_expired) && (
                     <button
+                      type="button"
                       className="claim-button"
+                      aria-describedby={`${id}-advance1`}
+                      aria-busy={claimingTranche === 1}
                       onClick={() => onClaim(1)}
                       disabled={claimingTranche !== null}
                     >
@@ -210,7 +218,7 @@ export function CommitmentDetail({
               )}
             </tr>
             <tr>
-              <td>{t("detail.advance2")}</td>
+              <td id={`${id}-advance2`}>{t("detail.advance2")}</td>
               <td>{formatBps(commitment.advance2_bps, percentFormatter, t)}</td>
               <td>{formatDeadline(commitment.advance2_deadline, deadlineFormatter, t)}</td>
               <td>{claimState(commitment.advance2_claimed, commitment.advance2_expired, t)}</td>
@@ -218,7 +226,10 @@ export function CommitmentDetail({
                 <td>
                   {canClaim(commitment.advance2_deadline, commitment.advance2_claimed, commitment.advance2_expired) && (
                     <button
+                      type="button"
                       className="claim-button"
+                      aria-describedby={`${id}-advance2`}
+                      aria-busy={claimingTranche === 2}
                       onClick={() => onClaim(2)}
                       disabled={claimingTranche !== null}
                     >
