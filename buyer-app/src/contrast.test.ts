@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync("src/index.css", "utf8");
 
 /**
- * WCAG AA contrast for the colours DisputeSection renders, worked out from
+ * WCAG AA contrast for the colours DisputeSection and ReassignBuyerSection render, worked out from
  * the tokens in index.css. axe can't check this in jsdom (see a11y.ts), so a
  * token change that drops a pair below the minimum fails here instead.
  */
@@ -64,6 +64,17 @@ describe("DisputeSection contrast (#78)", () => {
     ["error banner text", declared(".error-banner", "color"), errorBanner, TEXT],
     ["error banner border", declared(".error-banner", "border"), card, CONTROL],
     ["focus ring", declared(":focus-visible", "outline"), card, CONTROL],
+  ])("%s", (_pair, foreground, background, minimum) => {
+    expect(contrast(foreground, background)).toBeGreaterThanOrEqual(minimum);
+  });
+});
+
+describe("ReassignBuyerSection contrast (#80)", () => {
+  it.each([
+    ["form label", declared(".reassign-form label", "color"), card, TEXT],
+    ["address field text", declared(".reassign-form input", "color"), declared(".reassign-form input", "background"), TEXT],
+    ["address field placeholder", declared(".reassign-form input::placeholder", "color"), declared(".reassign-form input", "background"), TEXT],
+    ["address field outline", declared(".reassign-form input", "border"), card, CONTROL],
   ])("%s", (_pair, foreground, background, minimum) => {
     expect(contrast(foreground, background)).toBeGreaterThanOrEqual(minimum);
   });
