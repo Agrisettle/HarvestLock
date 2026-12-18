@@ -1,0 +1,1745 @@
+{
+  "generatedAt": "2026-12-18T17:55:57.214Z",
+  "openApi": {
+    "title": "HarvestLock API",
+    "version": "0.1.0",
+    "description": "HTTP API for building unsigned Soroban transactions, submitting wallet-signed envelopes, reading commitment state, and coordinating staged multi-party proposals. The API never signs a party's lifecycle transaction.",
+    "routes": [
+      {
+        "id": "api-get-health",
+        "method": "GET",
+        "path": "/health",
+        "operationId": "getHealth",
+        "summary": "Liveness check",
+        "description": "",
+        "parameters": [],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "API process is alive."
+          }
+        ]
+      },
+      {
+        "id": "api-get-version",
+        "method": "GET",
+        "path": "/version",
+        "operationId": "getVersion",
+        "summary": "Get deployed build metadata",
+        "description": "",
+        "parameters": [],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Commit SHA and UTC timestamp recorded by the API build."
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-deploy",
+        "method": "POST",
+        "path": "/commitments/deploy",
+        "operationId": "deployCommitment",
+        "summary": "Deploy an uninitialized escrow contract instance",
+        "description": "Deployer-paid; this does not initialize the commitment.",
+        "parameters": [],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "201",
+            "description": "Contract deployed."
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-initialize",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/initialize",
+        "operationId": "buildInitializeTransaction",
+        "summary": "Build unsigned initialize transaction XDR",
+        "description": "",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "InitializeRequest",
+          "properties": []
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Xdr"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "403",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-method",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/{method}",
+        "operationId": "buildNoArgumentTransaction",
+        "summary": "Build an unsigned no-argument lifecycle transaction",
+        "description": "`method` must be one of lock, release_advance_1, claim_advance_1, reclaim_advance_1, mark_checkpoint, release_advance_2, claim_advance_2, reclaim_advance_2, settle, cancel, ready_for_delivery, fund_remainder, expire_remainder_window, reclaim_on_nondelivery, resolve_dispute, or expire_dispute_window. Contract authorization is enforced on-chain.",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          },
+          {
+            "name": "method",
+            "in": "path",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "sourcePublicKey"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Xdr"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-reassign-buyer",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/reassign-buyer",
+        "operationId": "buildReassignBuyerTransaction",
+        "summary": "Build unsigned reassign_buyer transaction XDR",
+        "description": "",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "newBuyer",
+            "sourcePublicKey"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Xdr"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-confirm-delivery",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/confirm-delivery",
+        "operationId": "buildConfirmDeliveryTransaction",
+        "summary": "Build unsigned confirm_delivery transaction XDR",
+        "description": "",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "deliveredQuantity",
+            "gradeIndex",
+            "sourcePublicKey"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Xdr"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-flag-dispute",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/flag-dispute",
+        "operationId": "buildFlagDisputeTransaction",
+        "summary": "Build unsigned flag_dispute transaction XDR",
+        "description": "",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "flagger",
+            "sourcePublicKey"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Xdr"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-set-allocation",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/set-allocation",
+        "operationId": "buildSetAllocationTransaction",
+        "summary": "Build unsigned set_allocation transaction XDR",
+        "description": "Returns staged phone-number mappings for the submit call; these are not persisted here.",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "sourcePublicKey",
+            "members"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Unsigned XDR and staged allocation members."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments-contractId-allocation",
+        "method": "GET",
+        "path": "/commitments/{contractId}/allocation",
+        "operationId": "getAllocation",
+        "summary": "Read on-chain allocation hashes and shares",
+        "description": "The response does not include phone numbers.",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Allocation ledger."
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments-contractId-oracle-config",
+        "method": "GET",
+        "path": "/commitments/{contractId}/oracle-config",
+        "operationId": "getOracleConfig",
+        "summary": "Read the configured oracle settings",
+        "description": "",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Oracle configuration, or null when none is configured."
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments-contractId-oracle-rate",
+        "method": "GET",
+        "path": "/commitments/{contractId}/oracle-rate",
+        "operationId": "getOracleRate",
+        "summary": "Read the current configured oracle rate",
+        "description": "Calls the configured on-chain oracle for every request; missing or stale rates return an error.",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Current price and oracle timestamp, represented as decimal strings."
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-delete-allocation-members-memberHash",
+        "method": "DELETE",
+        "path": "/allocation-members/{memberHash}",
+        "operationId": "eraseAllocationMember",
+        "summary": "Erase the phone-number mapping for an allocation hash",
+        "description": "",
+        "parameters": [
+          {
+            "name": "memberHash",
+            "in": "path",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Mapping erased (including an already-erased mapping)."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "404",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments-contractId-tx-cancel-propose",
+        "method": "GET",
+        "path": "/commitments/{contractId}/tx/cancel/propose",
+        "operationId": "getCancelProposal",
+        "summary": "Read the active staged cancellation proposal",
+        "description": "",
+        "parameters": [],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "ProposalEnvelope"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-cancel-propose",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/cancel/propose",
+        "operationId": "proposeCancel",
+        "summary": "Create or retrieve the active staged cancellation proposal",
+        "description": "",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "proposerPublicKey"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Proposal"
+          },
+          {
+            "status": "201",
+            "description": "Proposal"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "403",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments-contractId-tx-reassign-buyer-propose",
+        "method": "GET",
+        "path": "/commitments/{contractId}/tx/reassign-buyer/propose",
+        "operationId": "getReassignBuyerProposal",
+        "summary": "Read the active staged buyer reassignment proposal",
+        "description": "",
+        "parameters": [],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "ProposalEnvelope"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-reassign-buyer-propose",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/reassign-buyer/propose",
+        "operationId": "proposeReassignBuyer",
+        "summary": "Create or retrieve the active staged buyer reassignment proposal",
+        "description": "",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "proposerPublicKey",
+            "newBuyer"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Proposal"
+          },
+          {
+            "status": "201",
+            "description": "Proposal"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "403",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments-contractId-tx-resolve-dispute-propose",
+        "method": "GET",
+        "path": "/commitments/{contractId}/tx/resolve-dispute/propose",
+        "operationId": "getResolveDisputeProposal",
+        "summary": "Read the active staged dispute-resolution proposal",
+        "description": "",
+        "parameters": [],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "ProposalEnvelope"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-resolve-dispute-propose",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/resolve-dispute/propose",
+        "operationId": "proposeResolveDispute",
+        "summary": "Create or retrieve the active staged dispute-resolution proposal",
+        "description": "",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "proposerPublicKey"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Proposal"
+          },
+          {
+            "status": "201",
+            "description": "Proposal"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "403",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-commitments-contractId-tx-propose-proposalId-sign",
+        "method": "POST",
+        "path": "/commitments/{contractId}/tx/propose/{proposalId}/sign",
+        "operationId": "signProposalEntry",
+        "summary": "Submit one party's signed Soroban authorization entry",
+        "description": "",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          },
+          {
+            "name": "proposalId",
+            "in": "path",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "signerPublicKey",
+            "signedEntryXdr"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Proposal"
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-transactions-submit",
+        "method": "POST",
+        "path": "/transactions/submit",
+        "operationId": "submitTransaction",
+        "summary": "Submit a wallet-signed transaction envelope",
+        "description": "",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "xdr",
+            "refreshContractId",
+            "completeProposalId",
+            "allocationContractId",
+            "allocationMembers"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Transaction submission result from the Stellar SDK."
+          },
+          {
+            "status": "202",
+            "description": "The network accepted the transaction but confirmation took longer than the 30-second poll window. Persisted server-side so GET /transactions/{hash} can report the outcome and apply the request's side effects exactly once."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-transactions-hash",
+        "method": "GET",
+        "path": "/transactions/{hash}",
+        "operationId": "getTransactionStatus",
+        "summary": "Poll a transaction that was reported PENDING",
+        "description": "Returns PENDING, SUCCESS, or FAILED. On the first SUCCESS observation the stored side effects (cache refresh, proposal completion, allocation member persistence) run exactly once. Unknown hashes are 404.",
+        "parameters": [
+          {
+            "name": "transactionHash",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Current status of the transaction."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "404",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments-contractId",
+        "method": "GET",
+        "path": "/commitments/{contractId}",
+        "operationId": "getCommitment",
+        "summary": "Read a commitment from chain",
+        "description": "",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Live commitment state; bigint fields are serialized as decimal strings."
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments",
+        "method": "GET",
+        "path": "/commitments",
+        "operationId": "listCommitments",
+        "summary": "List cached commitments",
+        "description": "",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": ""
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Cached commitment rows."
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-parties-address-standing",
+        "method": "GET",
+        "path": "/parties/{address}/standing",
+        "operationId": "getPartyStanding",
+        "summary": "Read a party's reputation standing",
+        "description": "",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Standing row, or a clean default when no history exists."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-commitments-contractId-notifications",
+        "method": "GET",
+        "path": "/commitments/{contractId}/notifications",
+        "operationId": "getCommitmentNotifications",
+        "summary": "Member SMS delivery counts for one commitment",
+        "description": "Events recorded by the member SMS pipeline (issue #7) with per-status message counts. Counts only, never a recipient, phone number, or member hash. `suppressed` marks an event recorded as a backfill and deliberately not sent.",
+        "parameters": [
+          {
+            "name": "contractId",
+            "in": "path",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Notification events, oldest first."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-kyb-config",
+        "method": "GET",
+        "path": "/kyb/config",
+        "operationId": "getKybConfig",
+        "summary": "Buyer KYB settings",
+        "description": "",
+        "parameters": [],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Whether anchor verification is enforced, and by which anchors."
+          }
+        ]
+      },
+      {
+        "id": "api-post-kyb-challenge",
+        "method": "POST",
+        "path": "/kyb/challenge",
+        "operationId": "createKybChallenge",
+        "summary": "Get a validated SEP-10 challenge for the buyer to sign",
+        "description": "Fetches the trusted anchor's SEP-10 challenge for `account` and checks it (anchor signature, home domain, web auth domain, unsubmittable) before returning it. The buyer signs it with their own wallet.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "account",
+            "anchorDomain"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Unsigned challenge."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "502",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-post-kyb-verify",
+        "method": "POST",
+        "path": "/kyb/verify",
+        "operationId": "verifyBuyerWithAnchor",
+        "summary": "Exchange the signed challenge and record the anchor's SEP-12 status",
+        "description": "Submits the signed challenge to the anchor, reads SEP-12 `GET /customer` with the resulting token (never stored), and records the status. `verified` is true only for ACCEPTED.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "schemaRef": "inline object",
+          "properties": [
+            "account",
+            "anchorDomain",
+            "transaction"
+          ]
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "The recorded check."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "403",
+            "description": "Error"
+          },
+          {
+            "status": "502",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      },
+      {
+        "id": "api-get-kyb-buyers-address",
+        "method": "GET",
+        "path": "/kyb/buyers/{address}",
+        "operationId": "getBuyerVerification",
+        "summary": "A buyer's anchor KYB status",
+        "description": "",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "requestBody": null,
+        "responses": [
+          {
+            "status": "200",
+            "description": "Current and latest verification."
+          },
+          {
+            "status": "400",
+            "description": "Error"
+          },
+          {
+            "status": "default",
+            "description": "Error"
+          }
+        ]
+      }
+    ],
+    "schemas": [
+      {
+        "name": "BuyerVerification",
+        "type": "object",
+        "description": "",
+        "required": [
+          "account",
+          "anchor_domain",
+          "sep12_status",
+          "sep12_customer_id",
+          "checked_at",
+          "expires_at"
+        ],
+        "properties": [
+          {
+            "name": "account",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "anchor_domain",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "sep12_status",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "sep12_customer_id",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": ""
+          },
+          {
+            "name": "checked_at",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "expires_at",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": ""
+          }
+        ]
+      },
+      {
+        "name": "Error",
+        "type": "object",
+        "description": "",
+        "required": [
+          "statusCode",
+          "error",
+          "message"
+        ],
+        "properties": [
+          {
+            "name": "statusCode",
+            "type": "integer",
+            "description": ""
+          },
+          {
+            "name": "error",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "message",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "contractError",
+            "type": "object",
+            "description": "Present only when the Soroban contract itself rejected the call; absent on genuine RPC/transport 5xx failures."
+          }
+        ]
+      },
+      {
+        "name": "InitializeRequest",
+        "type": "object",
+        "description": "",
+        "required": [
+          "buyer",
+          "cooperative",
+          "warehouseOperator",
+          "token",
+          "totalAmount",
+          "advance1Bps",
+          "advance2Bps",
+          "claimWindowSecs",
+          "remainderWindowSecs",
+          "deliveryWindowSecs",
+          "contractedQuantity",
+          "gradePriceBps",
+          "sourcePublicKey"
+        ],
+        "properties": [
+          {
+            "name": "buyer",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "cooperative",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "warehouseOperator",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "token",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "totalAmount",
+            "type": "string",
+            "description": "Integer amount in stroops"
+          },
+          {
+            "name": "advance1Bps",
+            "type": "integer",
+            "description": ""
+          },
+          {
+            "name": "advance2Bps",
+            "type": "integer",
+            "description": ""
+          },
+          {
+            "name": "claimWindowSecs",
+            "type": "string",
+            "description": "Integer seconds"
+          },
+          {
+            "name": "remainderWindowSecs",
+            "type": "string",
+            "description": "Integer seconds"
+          },
+          {
+            "name": "deliveryWindowSecs",
+            "type": "string",
+            "description": "Integer seconds"
+          },
+          {
+            "name": "contractedQuantity",
+            "type": "integer",
+            "description": ""
+          },
+          {
+            "name": "gradePriceBps",
+            "type": "array",
+            "description": ""
+          },
+          {
+            "name": "oracleConfig",
+            "type": "any",
+            "description": ""
+          },
+          {
+            "name": "sourcePublicKey",
+            "type": "string",
+            "description": ""
+          }
+        ]
+      },
+      {
+        "name": "StagedAllocationMember",
+        "type": "object",
+        "description": "",
+        "required": [
+          "phoneNumber",
+          "shareBps",
+          "salt",
+          "memberHash"
+        ],
+        "properties": [
+          {
+            "name": "phoneNumber",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "shareBps",
+            "type": "integer",
+            "description": ""
+          },
+          {
+            "name": "salt",
+            "type": "string",
+            "description": "Hex-encoded random salt."
+          },
+          {
+            "name": "memberHash",
+            "type": "string",
+            "description": "Hex-encoded HMAC-SHA256 hash."
+          }
+        ]
+      },
+      {
+        "name": "Proposal",
+        "type": "object",
+        "description": "",
+        "required": [
+          "id",
+          "contract_id",
+          "method",
+          "proposer_address",
+          "status",
+          "pending_entries",
+          "ready_xdr"
+        ],
+        "properties": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "contract_id",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "method",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "proposer_address",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "pending_entries",
+            "type": "array",
+            "description": ""
+          },
+          {
+            "name": "ready_xdr",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": ""
+          }
+        ]
+      },
+      {
+        "name": "PartyStanding",
+        "type": "object",
+        "description": "",
+        "required": [
+          "address",
+          "strike_count",
+          "barred",
+          "barred_reason",
+          "barred_at"
+        ],
+        "properties": [
+          {
+            "name": "address",
+            "type": "string",
+            "description": ""
+          },
+          {
+            "name": "strike_count",
+            "type": "integer",
+            "description": ""
+          },
+          {
+            "name": "barred",
+            "type": "boolean",
+            "description": ""
+          },
+          {
+            "name": "barred_reason",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": ""
+          },
+          {
+            "name": "barred_at",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": ""
+          }
+        ]
+      }
+    ]
+  },
+  "glossary": {
+    "statuses": [
+      {
+        "name": "Draft",
+        "description": "The deal is agreed and initialized, but no money has been escrowed yet — nothing is at stake until the buyer locks the deposit.",
+        "final": "No"
+      },
+      {
+        "name": "Locked",
+        "description": "The buyer's advance deposit is held in escrow and the deal is live.",
+        "final": "No"
+      },
+      {
+        "name": "Advance1Released",
+        "description": "The first advance tranche is open: the cooperative can claim it, or the buyer can reclaim it once its window lapses.",
+        "final": "No"
+      },
+      {
+        "name": "CheckpointPassed",
+        "description": "The warehouse operator has recorded the agreed mid-delivery checkpoint.",
+        "final": "No"
+      },
+      {
+        "name": "Advance2Released",
+        "description": "The second advance tranche is open for claiming or reclaiming.",
+        "final": "No"
+      },
+      {
+        "name": "ReadyForDelivery",
+        "description": "The cooperative has signaled it's ready to deliver, which opens the buyer's window to pay in the remainder.",
+        "final": "No"
+      },
+      {
+        "name": "Delivered",
+        "description": "The warehouse operator has confirmed delivery (with quantity and grade), so settlement can run.",
+        "final": "No"
+      },
+      {
+        "name": "Settled",
+        "description": "The final payment has been made and the deal is complete.",
+        "final": "Yes"
+      },
+      {
+        "name": "Cancelled",
+        "description": "Both parties agreed to unwind: whatever was escrowed went back to the buyer and the deal is closed.",
+        "final": "Yes"
+      },
+      {
+        "name": "Defaulted",
+        "description": "The buyer missed a required payment deadline, so the cooperative keeps what was already escrowed.",
+        "final": "Yes"
+      },
+      {
+        "name": "Forfeited",
+        "description": "The cooperative never delivered before its deadline, so the buyer's escrow came back to the buyer.",
+        "final": "Yes"
+      },
+      {
+        "name": "Disputed",
+        "description": "A named party has frozen the commitment; nothing can change its status again until all three parties agree or the dispute timeout passes.",
+        "final": "No — it resumes the status it was frozen from"
+      }
+    ],
+    "errors": [
+      {
+        "code": 1,
+        "name": "AlreadyInitialized",
+        "description": "This contract instance already holds a commitment — each instance is exactly one deal and can't be set up twice."
+      },
+      {
+        "code": 2,
+        "name": "NotInitialized",
+        "description": "Nothing has been set up on this contract instance yet (`initialize` hasn't run)."
+      },
+      {
+        "code": 3,
+        "name": "InvalidState",
+        "description": "The action isn't allowed from the commitment's current status — the general \"not now, not from here\" rejection."
+      },
+      {
+        "code": 4,
+        "name": "InvalidBps",
+        "description": "The two advance shares add up to more than 100% of the total amount."
+      },
+      {
+        "code": 5,
+        "name": "ZeroAmount",
+        "description": "The total amount must be greater than zero."
+      },
+      {
+        "code": 6,
+        "name": "InvalidWindow",
+        "description": "One of the configured time windows is zero, but every window must be at least one second."
+      },
+      {
+        "code": 7,
+        "name": "NotYetOpened",
+        "description": "That advance tranche isn't open yet — the stage that opens it hasn't happened."
+      },
+      {
+        "code": 8,
+        "name": "AlreadyClaimed",
+        "description": "The cooperative already claimed that advance."
+      },
+      {
+        "code": 9,
+        "name": "AlreadyExpired",
+        "description": "That advance's window already lapsed without a claim, so it's resolved as an expiry."
+      },
+      {
+        "code": 10,
+        "name": "ClaimWindowPassed",
+        "description": "Too late for the cooperative to claim that advance."
+      },
+      {
+        "code": 11,
+        "name": "ClaimWindowNotPassed",
+        "description": "Not yet — the cooperative still has time to claim that advance, so the buyer can't take it back."
+      },
+      {
+        "code": 12,
+        "name": "TrancheUnresolved",
+        "description": "An advance is still open (neither claimed nor lapsed), so settlement or FX calculation can't run yet."
+      },
+      {
+        "code": 13,
+        "name": "RemainderAlreadyFunded",
+        "description": "The remainder payment was already paid in — it only happens once."
+      },
+      {
+        "code": 14,
+        "name": "RemainderWindowPassed",
+        "description": "Too late for the buyer to fund the remainder — the funding window has passed."
+      },
+      {
+        "code": 15,
+        "name": "RemainderWindowNotPassed",
+        "description": "Too early to declare the buyer in default — the remainder funding window hasn't passed yet."
+      },
+      {
+        "code": 16,
+        "name": "RemainderNotFunded",
+        "description": "Delivery can't be confirmed until the buyer has funded the remainder."
+      },
+      {
+        "code": 17,
+        "name": "DeliveryDeadlineNotPassed",
+        "description": "Too early to reclaim for non-delivery — the cooperative still has time to deliver."
+      },
+      {
+        "code": 18,
+        "name": "InvalidQuantity",
+        "description": "The contracted quantity must be greater than zero."
+      },
+      {
+        "code": 19,
+        "name": "InvalidGradeSchedule",
+        "description": "The grade-price schedule was empty or priced a grade at more than 100% of the unit price."
+      },
+      {
+        "code": 20,
+        "name": "InvalidGradeIndex",
+        "description": "The grade recorded at delivery doesn't exist in the pre-agreed grade schedule."
+      },
+      {
+        "code": 21,
+        "name": "AllocationAlreadySet",
+        "description": "The member allocation was already recorded and can't be changed afterwards."
+      },
+      {
+        "code": 22,
+        "name": "InvalidAllocation",
+        "description": "The allocation was empty or the members' shares added up to more than 100%."
+      },
+      {
+        "code": 23,
+        "name": "AllocationNotSet",
+        "description": "No member allocation has been recorded for this commitment yet."
+      },
+      {
+        "code": 24,
+        "name": "InvalidOracleConfig",
+        "description": "The oracle freshness limit was zero, which would reject every real price quote."
+      },
+      {
+        "code": 25,
+        "name": "OracleNotConfigured",
+        "description": "This commitment was created without an exchange-rate oracle, so no rate can be read for it."
+      },
+      {
+        "code": 26,
+        "name": "OraclePriceUnavailable",
+        "description": "The configured oracle doesn't quote this asset at all."
+      },
+      {
+        "code": 27,
+        "name": "OracleStale",
+        "description": "The oracle's newest quote is older than the agreed freshness limit, so it was refused instead of used."
+      },
+      {
+        "code": 28,
+        "name": "FxAlreadyResolved",
+        "description": "The exchange-rate shortfall was already calculated once and can't be recalculated (so neither side can pick a favourable moment)."
+      },
+      {
+        "code": 29,
+        "name": "FxNotResolved",
+        "description": "The exchange-rate shortfall must be calculated before it can be funded, expired, or settled."
+      },
+      {
+        "code": 30,
+        "name": "FxShortfallUnfunded",
+        "description": "Settlement is blocked until the buyer pays the calculated exchange-rate shortfall."
+      },
+      {
+        "code": 31,
+        "name": "NoFxShortfall",
+        "description": "There's nothing to pay or expire — the escrow already covers the fresh-rate obligation."
+      },
+      {
+        "code": 32,
+        "name": "FxShortfallAlreadyFunded",
+        "description": "The exchange-rate top-up was already paid."
+      },
+      {
+        "code": 33,
+        "name": "FxShortfallWindowPassed",
+        "description": "Too late for the buyer to pay the exchange-rate top-up."
+      },
+      {
+        "code": 34,
+        "name": "FxShortfallWindowNotPassed",
+        "description": "Too early to declare the buyer in default on the exchange-rate top-up."
+      },
+      {
+        "code": 35,
+        "name": "NotAParty",
+        "description": "Only the commitment's buyer, cooperative, or warehouse operator can flag a dispute."
+      },
+      {
+        "code": 36,
+        "name": "DisputeWindowNotPassed",
+        "description": "The dispute freeze can't be ended by timeout yet."
+      },
+      {
+        "code": 37,
+        "name": "GradeScheduleTooLong",
+        "description": "The grade-price schedule had more than 16 entries."
+      },
+      {
+        "code": 38,
+        "name": "AllocationTooLarge",
+        "description": "The member allocation list had more than 200 entries."
+      }
+    ]
+  },
+  "walkthrough": [
+    {
+      "title": "First PR Walkthrough",
+      "body": "This guide is for someone new to HarvestLock and Soroban. You do not need to understand Soroban to contribute to the buyer app, cooperative PWA, warehouse app, site, or API. The Soroban contract is maintained in the separate [`HarvestLock-Contracts`](https://github.com/Agrisettle/HarvestLock-Contracts) repository; contract source changes belong there, not in this repository."
+    },
+    {
+      "title": "1. Pick one small, scoped change",
+      "body": "Start with the relevant GitHub issue and read its acceptance criteria. Then read this repository's [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`HANDOFF.md`](../HANDOFF.md), and the relevant section of [`docs/PRD.md`](PRD.md). Check [`TASKS.md`](../TASKS.md) for overlapping work. If the issue is about the API, read [`api/README.md`](../api/README.md) and [`api/HANDOFF.md`](../api/HANDOFF.md) too. For a contract change, read the contract repository's [`HANDOFF.md`](https://github.com/Agrisettle/HarvestLock-Contracts/blob/main/HANDOFF.md) before editing.\n\nThe components are separate projects. For example, buyer-facing screens and their tests live in `buyer-app/src/`; API routes and their tests live in `api/src/` and `api/test/`. The escrow contract lives in `HarvestLock-Contracts/contracts/escrow/`, in its own repository. Keep a first contribution to one issue and one component."
+    },
+    {
+      "title": "2. Set up only the component you are changing",
+      "body": "For the JavaScript apps, use a Node version allowed by the root `package.json` (`^20.19.0 || >=22.12.0`). Node 24 matches the buyer-app CI workflow. In the app directory, install from its lockfile and run the app's own scripts. For example, in `buyer-app/`:\n\n```sh\nnpm ci\nnpx tsc -b --noEmit\nnpm run lint\nnpm test\nnpm run build\n```\n\nThe buyer app needs the API running to load real data; its README documents `VITE_API_URL` and local setup. Its tests mock network calls, so they do not need a wallet, API, or testnet. Other app directories have their own README and CI workflow. The API also has a live-testnet suite; do not run that suite casually because it sends real testnet transactions and needs configured credentials. Its CI runs only the network-free tests against a Postgres service.\n\nFor a contract change, first clone [`HarvestLock-Contracts`](https://github.com/Agrisettle/HarvestLock-Contracts) separately. The contract workflow installs stable Rust and checks formatting, then runs the host-target tests. From that repository's root, the matching commands are:\n\n```sh\ncargo fmt --check --manifest-path contracts/escrow/Cargo.toml\ncd contracts/escrow\ncargo test --locked --verbose\n```\n\nThese tests use Soroban's Rust test utilities and do not need a Stellar CLI or a testnet account. Building a deployable WebAssembly contract is a separate check: `stellar contract build` requires the Stellar CLI (and, on Linux, the system headers described in the contract repository's `docs/dev-setup-troubleshooting.md`). A contract build is not a substitute for `cargo test`.\n\nIf you only want to make a documentation change, you can skip installing JavaScript or Rust dependencies. Review the referenced code and workflow files, and run `git diff --check` before committing."
+    },
+    {
+      "title": "3. Make and check the smallest useful change",
+      "body": "Follow the issue's acceptance criteria and keep the diff focused. Add or update tests with behavior changes. If a decision affects documented project state, update the relevant README or HANDOFF in the same PR. Do not claim that a feature is deployed or testnet-verified unless the relevant code and verification actually support that claim.\n\nRun the checks for the component you changed. The workflows under `.github/workflows/` show the exact CI commands; they are path-scoped, so only relevant components run for a change. Contract checks run in the separate contract repository. Include any checks you could not run in your PR description."
+    },
+    {
+      "title": "4. Create a fork and issue branch",
+      "body": "Fork `Agrisettle/HarvestLock` on GitHub, then clone your fork and add the project repository as `upstream`:\n\n```sh\ngit clone https://github.com/YOUR_GITHUB_USERNAME/HarvestLock.git\ncd HarvestLock\ngit remote add upstream https://github.com/Agrisettle/HarvestLock.git\ngit fetch upstream\ngit switch -c fix/issue-123 upstream/main\n```\n\nReplace `YOUR_GITHUB_USERNAME` with your account and `123` with the issue number. If you already have a checkout, fetch `upstream` and base a fresh issue branch on `upstream/main` instead of recloning."
+    },
+    {
+      "title": "5. Commit and open the PR",
+      "body": "Use a short Conventional Commit subject such as `fix: handle an empty commitment list` or `docs: explain the buyer-app test setup`, then commit and push your branch:\n\n```sh\ngit add path/to/changed-file\ngit commit -m \"docs: explain the buyer-app test setup\"\ngit push -u origin fix/issue-123\n```\n\nOn GitHub, open a PR from your fork's branch to `Agrisettle/HarvestLock`'s `main` branch. Describe the change, list the checks you ran, and link the issue with `Closes #123` when the PR resolves it. The repository's CI and assignment check run on the PR; a PR title should use a type accepted by `.github/workflows/validate-pr-title.yml`."
+    }
+  ],
+  "contractMethods": [
+    {
+      "name": "initialize",
+      "category": "Setup",
+      "auth": "None (one-shot on uninitialized instance)",
+      "signature": "(buyer, cooperative, warehouse_operator, token, total_amount, advance1_bps, advance2_bps, claim_window_secs, remainder_window_secs, delivery_deadline_secs, contracted_quantity, grade_price_bps, oracle_config)",
+      "description": "Initializes a deployed escrow contract instance with parties, schedule, grade-price multipliers, and optional Reflector oracle configuration. Moves state to Draft."
+    },
+    {
+      "name": "lock",
+      "category": "Lifecycle",
+      "auth": "Buyer",
+      "signature": "()",
+      "description": "Transfers the initial advance deposit from the buyer into escrow and transitions the commitment from Draft to Locked."
+    },
+    {
+      "name": "release_advance_1",
+      "category": "Advances",
+      "auth": "Buyer",
+      "signature": "()",
+      "description": "Opens the first advance tranche claim window and transitions state from Locked to Advance1Released."
+    },
+    {
+      "name": "claim_advance_1",
+      "category": "Advances",
+      "auth": "Cooperative",
+      "signature": "()",
+      "description": "Transfers Advance 1 funds to the cooperative wallet before the claim window expires."
+    },
+    {
+      "name": "reclaim_advance_1",
+      "category": "Advances",
+      "auth": "Buyer",
+      "signature": "()",
+      "description": "Reclaims Advance 1 back to the buyer after the claim window expires unclaimed."
+    },
+    {
+      "name": "mark_checkpoint",
+      "category": "Lifecycle",
+      "auth": "Warehouse Operator",
+      "signature": "()",
+      "description": "Attests the mid-season warehouse checkpoint and transitions state to CheckpointPassed."
+    },
+    {
+      "name": "release_advance_2",
+      "category": "Advances",
+      "auth": "Buyer",
+      "signature": "()",
+      "description": "Opens the second advance tranche claim window and transitions state to Advance2Released."
+    },
+    {
+      "name": "claim_advance_2",
+      "category": "Advances",
+      "auth": "Cooperative",
+      "signature": "()",
+      "description": "Transfers Advance 2 funds to the cooperative wallet before the claim window expires."
+    },
+    {
+      "name": "reclaim_advance_2",
+      "category": "Advances",
+      "auth": "Buyer",
+      "signature": "()",
+      "description": "Reclaims Advance 2 back to the buyer after the claim window expires unclaimed."
+    },
+    {
+      "name": "ready_for_delivery",
+      "category": "Delivery & Settlement",
+      "auth": "Cooperative",
+      "signature": "()",
+      "description": "Signals the cooperative is ready to deliver and opens the buyer's remainder funding window (ReadyForDelivery)."
+    },
+    {
+      "name": "fund_remainder",
+      "category": "Delivery & Settlement",
+      "auth": "Buyer",
+      "signature": "()",
+      "description": "Transfers the remaining escrow balance from the buyer into the contract before the remainder window lapses."
+    },
+    {
+      "name": "expire_remainder_window",
+      "category": "Delivery & Settlement",
+      "auth": "Cooperative",
+      "signature": "()",
+      "description": "Marks the buyer in Defaulted if the remainder funding window passed without funding."
+    },
+    {
+      "name": "confirm_delivery",
+      "category": "Delivery & Settlement",
+      "auth": "Warehouse Operator",
+      "signature": "(delivered_quantity, grade_index)",
+      "description": "Records actual delivered quantity and grade index, computing settlement_bps and transitioning to Delivered."
+    },
+    {
+      "name": "settle",
+      "category": "Delivery & Settlement",
+      "auth": "Permissionless (any signer pays fee)",
+      "signature": "()",
+      "description": "Computes final payouts (netting claimed advances, applying grade/quantity adjustments and FX resolution), distributes funds, and moves state to Settled."
+    },
+    {
+      "name": "cancel",
+      "category": "Multi-party & Exceptions",
+      "auth": "Buyer + Cooperative (multi-sig)",
+      "signature": "()",
+      "description": "Unwinds an active pre-delivery commitment and returns escrowed funds to the buyer (Cancelled)."
+    },
+    {
+      "name": "reclaim_on_nondelivery",
+      "category": "Multi-party & Exceptions",
+      "auth": "Buyer",
+      "signature": "()",
+      "description": "Returns remaining escrowed funds to the buyer if the delivery deadline passes without delivery (Forfeited)."
+    },
+    {
+      "name": "reassign_buyer",
+      "category": "Multi-party & Exceptions",
+      "auth": "Current Buyer + Cooperative + New Buyer",
+      "signature": "(new_buyer)",
+      "description": "Novates the buyer position to a new KYB-verified buyer address."
+    },
+    {
+      "name": "flag_dispute",
+      "category": "Disputes",
+      "auth": "Any Party (Buyer, Cooperative, or Warehouse Operator)",
+      "signature": "(flagger)",
+      "description": "Freezes the commitment into Disputed state, recording dispute_pre_status and opening the dispute timeout."
+    },
+    {
+      "name": "resolve_dispute",
+      "category": "Disputes",
+      "auth": "Buyer + Cooperative + Warehouse Operator",
+      "signature": "()",
+      "description": "Unfreezes a Disputed commitment by three-party agreement and restores dispute_pre_status."
+    },
+    {
+      "name": "expire_dispute_window",
+      "category": "Disputes",
+      "auth": "Permissionless",
+      "signature": "()",
+      "description": "Ends a dispute freeze once the dispute timeout has passed."
+    },
+    {
+      "name": "set_allocation",
+      "category": "Transparency Ladder",
+      "auth": "Cooperative (pre-lock Draft only)",
+      "signature": "(members: Vec<AllocationMember>)",
+      "description": "Records privacy-preserving member allocation hashes (HMAC-SHA256) and basis-point shares on-chain."
+    },
+    {
+      "name": "resolve_fx_shortfall",
+      "category": "FX Oracle",
+      "auth": "Permissionless",
+      "signature": "()",
+      "description": "Reads the configured Reflector oracle price and computes any FX shortfall or excess."
+    },
+    {
+      "name": "fund_fx_shortfall",
+      "category": "FX Oracle",
+      "auth": "Buyer",
+      "signature": "()",
+      "description": "Deposits the calculated FX top-up into escrow before the FX shortfall deadline."
+    },
+    {
+      "name": "expire_fx_shortfall",
+      "category": "FX Oracle",
+      "auth": "Cooperative",
+      "signature": "()",
+      "description": "Marks the commitment Defaulted if the buyer fails to fund the FX shortfall in time."
+    },
+    {
+      "name": "get_status",
+      "category": "Queries (Read-Only)",
+      "auth": "Read-only simulation",
+      "signature": "() -> Status",
+      "description": "Returns the commitment's current Status enum variant."
+    },
+    {
+      "name": "get_commitment",
+      "category": "Queries (Read-Only)",
+      "auth": "Read-only simulation",
+      "signature": "() -> Commitment",
+      "description": "Returns the full on-chain Commitment struct."
+    },
+    {
+      "name": "get_allocation",
+      "category": "Queries (Read-Only)",
+      "auth": "Read-only simulation",
+      "signature": "() -> Vec<AllocationMember>",
+      "description": "Returns the recorded member_hash and share_bps allocation list (throws AllocationNotSet if unset)."
+    },
+    {
+      "name": "get_oracle_config",
+      "category": "Queries (Read-Only)",
+      "auth": "Read-only simulation",
+      "signature": "() -> Option<OracleConfig>",
+      "description": "Returns the Reflector oracle configuration, or null for plain deals."
+    },
+    {
+      "name": "oracle_rate",
+      "category": "Queries (Read-Only)",
+      "auth": "Read-only simulation",
+      "signature": "() -> OracleRate",
+      "description": "Reads the latest price and timestamp from the configured Reflector oracle."
+    }
+  ],
+  "contractsRepo": {
+    "source": "bundled contract specification",
+    "files": []
+  }
+}

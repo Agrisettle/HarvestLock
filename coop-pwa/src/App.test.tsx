@@ -261,6 +261,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection's background poll (Locked is cancellable)
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection's background poll (Locked is reassignable)
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse()); // AllocationLedgerSection's background read -- unconditional, unlike the two polls above
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's background read
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR" })); // buildTx
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "abc" })); // submitTx
     fetchMock.mockResolvedValueOnce(jsonResponse(claimedDetail)); // post-claim refresh
@@ -296,6 +297,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection poll
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection poll
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR_2" }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "abc" }));
     fetchMock.mockResolvedValueOnce(jsonResponse(claimedDetail));
@@ -327,6 +329,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null }));
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR" }));
     fetchMock.mockResolvedValueOnce({ ok: true, status: 202, json: () => Promise.resolve({ status: "PENDING", hash: "hash123" }) } as Response);
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "PENDING", hash: "hash123" }));
@@ -372,6 +375,7 @@ describe("App", () => {
         return Promise.resolve(jsonResponse({ proposal: null }));
       }
       if (u.includes("/allocation")) return Promise.resolve(allocationNotSetResponse());
+      if (u.includes("/rung-settings")) return Promise.resolve(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 }));
       if (u.includes("/tx/claim_advance_1")) return Promise.resolve(jsonResponse({ xdr: "UNSIGNED_XDR" }));
       if (u.includes("/transactions/submit")) return Promise.resolve(jsonResponse({ status: "SUCCESS", hash: "abc" }));
       if (u.includes(summary.contract_id)) {
@@ -413,6 +417,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null }));
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR" }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "abc" }));
     fetchMock.mockResolvedValueOnce(
@@ -441,6 +446,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection's background poll (Locked is cancellable)
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection's background poll (Locked is reassignable)
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse()); // AllocationLedgerSection's background read -- unconditional, unlike the two polls above
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's background read
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR" }));
 
     vi.mocked(wallet.connectWallet).mockResolvedValueOnce(detail.cooperative);
@@ -474,6 +480,7 @@ describe("App", () => {
       fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection poll
       fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection poll
       fetchMock.mockResolvedValueOnce(allocationNotSetResponse()); // AllocationLedgerSection's background read -- unconditional, unlike the two polls above
+      fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's background read
       // buildTx never even reaches the network -- the exact failure mode
       // isOfflineError exists to detect, not a rejection the server sent back.
       // (buildTx retries a transport failure, so all three attempts fail.)
@@ -540,6 +547,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection poll
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection poll
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 }));
     // A programming error in the chain: fetch answered, then reading the body threw a TypeError.
     fetchMock.mockResolvedValueOnce({
       ok: true,

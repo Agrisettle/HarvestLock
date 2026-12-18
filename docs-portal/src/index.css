@@ -1,0 +1,253 @@
+:root {
+  --void: #0b120f;
+  --void-raised: #121a16;
+  --void-line: #23302a;
+  --void-line-strong: #5c6b62;
+  --bone: #f3f1e9;
+  --bone-dim: #c9c6ba;
+  --bone-faint: #8a897f;
+  --pine: #1e6b4e;
+  --gold: #d4a937;
+  --gold-bright: #eec765;
+  --signal: #c1432e;
+  --display: "Fraunces", ui-serif, Georgia, serif;
+  --body: "Inter", -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--void);
+  color: var(--bone);
+  font-family: var(--body);
+  line-height: 1.6;
+}
+
+a {
+  color: var(--gold);
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.docs-shell {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  min-height: 100vh;
+}
+
+.docs-sidebar {
+  background: var(--void-raised);
+  border-right: 1px solid var(--void-line);
+  padding: 24px 16px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.docs-brand {
+  font-family: var(--display);
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--bone);
+  margin: 0;
+}
+
+.docs-subtitle {
+  font-size: 0.78rem;
+  color: var(--bone-faint);
+  font-family: var(--mono);
+  margin: 4px 0 0;
+}
+
+.docs-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.docs-nav button {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--bone-dim);
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 6px;
+  font-family: var(--body);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.docs-nav button:hover {
+  background: rgba(212, 169, 55, 0.08);
+  color: var(--bone);
+}
+
+.docs-nav button[aria-current="page"] {
+  background: rgba(212, 169, 55, 0.14);
+  border-color: var(--gold);
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+
+.docs-main {
+  padding: 28px 36px 64px;
+  max-width: 1040px;
+  width: 100%;
+}
+
+.docs-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--void-line);
+  margin-bottom: 28px;
+}
+
+.docs-search-wrap {
+  flex: 1;
+  min-width: 240px;
+  max-width: 460px;
+}
+
+.docs-search {
+  width: 100%;
+  background: var(--void-raised);
+  border: 1px solid var(--void-line-strong);
+  color: var(--bone);
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-family: var(--body);
+  font-size: 0.92rem;
+}
+
+.docs-badge {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--void-line-strong);
+  color: var(--bone-dim);
+}
+
+.docs-card {
+  background: var(--void-raised);
+  border: 1px solid var(--void-line);
+  border-radius: 10px;
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+
+.docs-card h3 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+
+.route-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.method-pill {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.method-GET {
+  background: var(--pine);
+  color: var(--bone);
+}
+
+.method-POST {
+  background: var(--gold);
+  color: var(--void);
+}
+
+.method-DELETE {
+  background: var(--signal);
+  color: var(--bone);
+}
+
+.route-path {
+  font-family: var(--mono);
+  font-size: 0.92rem;
+  color: var(--bone);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+
+.muted {
+  color: var(--bone-dim);
+  font-size: 0.9rem;
+}
+
+.docs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.docs-table th,
+.docs-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--void-line);
+}
+
+.docs-table th {
+  color: var(--bone-faint);
+  text-transform: uppercase;
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+}
+
+pre.code-block {
+  background: var(--void);
+  border: 1px solid var(--void-line);
+  border-radius: 8px;
+  padding: 14px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  color: var(--bone);
+}
+
+@media (max-width: 760px) {
+  .docs-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .docs-sidebar {
+    position: static;
+    height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--void-line);
+  }
+
+  .docs-main {
+    padding: 20px 16px 48px;
+  }
+}

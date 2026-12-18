@@ -48,6 +48,8 @@ export interface CreateCommitmentFields {
   priceAsset: string;
   oracleMaxAgeSecs: string;
   denominatedAmount: string;
+  transparencyRung: 1 | 2 | 3;
+  coopMarginBps: number;
   rolesAcknowledged: boolean;
 }
 
@@ -71,6 +73,8 @@ const emptyFields: CreateCommitmentFields = {
   priceAsset: "",
   oracleMaxAgeSecs: String(60 * 60 * 24), // a day, same non-claim as the windows above
   denominatedAmount: "",
+  transparencyRung: 1,
+  coopMarginBps: 0,
   rolesAcknowledged: false,
 };
 
@@ -85,6 +89,7 @@ interface FriendlyInputs {
   amount: string;
   advance1Pct: string;
   advance2Pct: string;
+  coopMarginPct: string;
   claim: WindowInput;
   remainder: WindowInput;
   delivery: WindowInput;
@@ -94,10 +99,25 @@ const emptyInputs: FriendlyInputs = {
   amount: "",
   advance1Pct: "0",
   advance2Pct: "0",
+  coopMarginPct: "5",
   claim: { value: "1", unit: "days" },
   remainder: { value: "7", unit: "days" },
   delivery: { value: "120", unit: "days" },
 };
+
+/** Computes a worked example of Rung 3 cooperative service margin & member amounts. */
+export function computeRung3WorkedExample(totalUnits: number, coopMarginBps: number): {
+  sampleTotal: number;
+  coopMarginAmount: number;
+  memberPoolAmount: number;
+  exampleMember25Pct: number;
+} {
+  const sampleTotal = totalUnits > 0 ? totalUnits : 1000;
+  const coopMarginAmount = (sampleTotal * coopMarginBps) / 10_000;
+  const memberPoolAmount = sampleTotal - coopMarginAmount;
+  const exampleMember25Pct = memberPoolAmount * 0.25;
+  return { sampleTotal, coopMarginAmount, memberPoolAmount, exampleMember25Pct };
+}
 
 /** Converts the friendly inputs into the API-shaped fields. Returns an error message instead of throwing. */
 export function applyFriendlyInputs(
@@ -106,12 +126,14 @@ export function applyFriendlyInputs(
 ): { fields: CreateCommitmentFields } | { error: string } {
   try {
     const totalAmount = parseTokenAmount(inputs.amount.trim() === "" ? "0" : inputs.amount).toString();
+    const coopMarginBps = fields.transparencyRung === 3 ? percentToBps(inputs.coopMarginPct || "0") : 0;
     return {
       fields: {
         ...fields,
         totalAmount,
         advance1Bps: percentToBps(inputs.advance1Pct),
         advance2Bps: percentToBps(inputs.advance2Pct),
+        coopMarginBps,
         claimWindowSecs: durationToSecs(inputs.claim.value, inputs.claim.unit),
         remainderWindowSecs: durationToSecs(inputs.remainder.value, inputs.remainder.unit),
         deliveryWindowSecs: durationToSecs(inputs.delivery.value, inputs.delivery.unit),
@@ -178,6 +200,9 @@ export function validateCreateCommitmentFields(fields: CreateCommitmentFields): 
     } catch {
       return "Deal value in the price asset must be a whole number.";
     }
+  }
+  if (fields.transparencyRung === 3 && (fields.coopMarginBps < 0 || fields.coopMarginBps > 10_000)) {
+    return "Cooperative service margin must be between 0% and 100%.";
   }
   // Not enforced by the API (it can't know whether a UI showed this) —
   // enforced here so a buyer can't lock a commitment without ever having
@@ -426,6 +451,60 @@ export function CreateCommitmentForm({
             day&apos;s rate. You top up any shortfall or get any excess refunded. Once the commitment is created, its page
             shows a live estimate range from the Reflector oracle.
           </p>
+        </>
+      )}
+
+      <label htmlFor="transparency-rung">Transparency ladder rung</label>
+      <select
+        id="transparency-rung"
+        value={String(fields.transparencyRung)}
+        onChange={(e) => {
+          const rung = Number(e.target.value) as 1 | 2 | 3;
+          update("transparencyRung", rung);
+          if (rung !== 3) {
+            update("coopMarginBps", 0);
+          } else {
+            const parsed = Number(inputs.coopMarginPct || "0");
+            update("coopMarginBps", Number.isFinite(parsed) ? Math.round(parsed * 100) : 0);
+          }
+        }}
+      >
+        <option value="1">Rung 1 — Transparent allocation (cooperative wallet default)</option>
+        <option value="2">Rung 2 — Opt-in direct member payouts (with consent)</option>
+        <option value="3">Rung 3 — Direct by default + cooperative service margin</option>
+      </select>
+
+      {fields.transparencyRung === 3 && (
+        <>
+          <label htmlFor="coop-margin-pct">Cooperative service margin (%)</label>
+          <input
+            id="coop-margin-pct"
+            value={inputs.coopMarginPct}
+            onChange={(e) => {
+              const next = e.target.value.replace(/[^0-9.]/g, "");
+              setInputs((p) => ({ ...p, coopMarginPct: next }));
+              const parsed = Number(next || "0");
+              if (Number.isFinite(parsed)) {
+                update("coopMarginBps", Math.round(parsed * 100));
+              }
+            }}
+            inputMode="decimal"
+            placeholder="5"
+          />
+          {(() => {
+            const rawMarginPct = Number(inputs.coopMarginPct || "0");
+            const marginBps = Number.isFinite(rawMarginPct) ? Math.max(0, Math.min(10_000, Math.round(rawMarginPct * 100))) : 0;
+            const totalNum = Number(inputs.amount || "0");
+            const ex = computeRung3WorkedExample(Number.isFinite(totalNum) ? totalNum : 0, marginBps);
+            return (
+              <p className="fx-note" id="rung3-worked-example">
+                <strong>Worked example ({ex.sampleTotal.toFixed(2)} USDC):</strong> Cooperative service margin ({marginBps} bps) ={" "}
+                <strong>{ex.coopMarginAmount.toFixed(2)} USDC</strong>; Member pool ={" "}
+                <strong>{ex.memberPoolAmount.toFixed(2)} USDC</strong> (a 25% member share receives{" "}
+                <strong>{ex.exampleMember25Pct.toFixed(2)} USDC</strong>).
+              </p>
+            );
+          })()}
         </>
       )}
 

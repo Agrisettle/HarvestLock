@@ -55,9 +55,16 @@ import {
 import {
   stageAllocationMembers,
   recordAllocationMembers,
+  getAllocationMembers,
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
+import {
+  getRungSettings,
+  upsertRungSettings,
+  recordRung2Consent,
+  type TransparencyRung,
+} from "./db/transparencyRungs.js";
 
 /**
  * Every route below takes a contract ID at some point. Before this
@@ -868,7 +875,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // enforces it.
   app.post<{
     Params: { contractId: string };
-    Body: { members: { phoneNumber: string; shareBps: number }[]; sourcePublicKey: string };
+    Body: { members: { phoneNumber: string; shareBps: number; payoutAddress?: string | null }[]; sourcePublicKey: string };
   }>("/commitments/:contractId/tx/set-allocation", async (req, reply) => {
     const { contractId } = req.params;
     requireValidContractId(contractId);
@@ -887,6 +894,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
       }
       if (!Number.isInteger(m.shareBps) || m.shareBps < 0 || m.shareBps > 10_000) {
         throw new BadRequestError(`shareBps must be an integer between 0 and 10000, got ${m.shareBps}`);
+      }
+      if (typeof m.payoutAddress === "string" && m.payoutAddress.trim().length > 0) {
+        requireValidPublicKey(m.payoutAddress.trim(), "payoutAddress");
       }
       totalBps += m.shareBps;
     }
@@ -916,13 +926,126 @@ export async function buildServer(options: BuildServerOptions = {}) {
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId/allocation", async (req) => {
     requireValidContractId(req.params.contractId);
     const members = await getAllocation(req.params.contractId);
+    let offChainByHash = new Map<string, string | null>();
+    try {
+      const rows = await getAllocationMembers(req.params.contractId);
+      offChainByHash = new Map(rows.map((r) => [r.member_hash, r.payout_address ?? null]));
+    } catch {
+      // Keep read resilient when off-chain table hasn't been populated in unit tests.
+    }
     return {
       // scValToNative decodes BytesN as a Uint8Array, not a Buffer --
       // Uint8Array.toString("hex") silently ignores the argument and
       // produces a comma-joined decimal list instead of a hex string,
       // which is exactly wrong and doesn't throw. Buffer.from(...) first
       // guarantees the real hex encoding regardless of which one it is.
-      members: members.map((m) => ({ memberHash: Buffer.from(m.member_hash).toString("hex"), shareBps: m.share_bps })),
+      members: members.map((m) => {
+        const memberHash = Buffer.from(m.member_hash).toString("hex");
+        const payoutAddress = offChainByHash.get(memberHash) ?? null;
+        return {
+          memberHash,
+          shareBps: m.share_bps,
+          payoutAddress,
+          hasPayoutRoute: payoutAddress !== null && payoutAddress.length > 0,
+        };
+      }),
+    };
+  });
+
+  app.get<{ Params: { contractId: string } }>("/commitments/:contractId/rung-settings", async (req) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    const settings = await getRungSettings(contractId);
+    const offChain = await getAllocationMembers(contractId).catch(() => []);
+    const totalMembers = offChain.length;
+    const membersWithRoutes = offChain.filter((m) => Boolean(m.payout_address)).length;
+    const membersMissingRoutes = totalMembers - membersWithRoutes;
+    return {
+      contractId,
+      transparencyRung: settings.transparency_rung,
+      coopMarginBps: settings.coop_margin_bps,
+      rung2CoopConsented: settings.rung2_coop_consented,
+      rung2BuyerConsented: settings.rung2_buyer_consented,
+      rung2CoopSignedAt: settings.rung2_coop_signed_at,
+      rung2BuyerSignedAt: settings.rung2_buyer_signed_at,
+      rung2Active: settings.transparency_rung === 2 && settings.rung2_coop_consented && settings.rung2_buyer_consented,
+      totalMembers,
+      membersWithRoutes,
+      membersMissingRoutes,
+    };
+  });
+
+  app.post<{
+    Params: { contractId: string };
+    Body: { transparencyRung?: number; coopMarginBps?: number };
+  }>("/commitments/:contractId/rung-settings", async (req) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    const rung = req.body.transparencyRung;
+    const marginBps = req.body.coopMarginBps ?? 0;
+    if (rung !== 1 && rung !== 2 && rung !== 3) {
+      throw new BadRequestError(`transparencyRung must be 1, 2, or 3, got ${rung}`);
+    }
+    if (!Number.isInteger(marginBps) || marginBps < 0 || marginBps > 10_000) {
+      throw new BadRequestError(`coopMarginBps must be an integer between 0 and 10000, got ${marginBps}`);
+    }
+    const row = await upsertRungSettings({
+      contractId,
+      transparencyRung: rung as TransparencyRung,
+      coopMarginBps: marginBps,
+    });
+    return {
+      contractId,
+      transparencyRung: row.transparency_rung,
+      coopMarginBps: row.coop_margin_bps,
+      rung2CoopConsented: row.rung2_coop_consented,
+      rung2BuyerConsented: row.rung2_buyer_consented,
+      rung2Active: row.transparency_rung === 2 && row.rung2_coop_consented && row.rung2_buyer_consented,
+    };
+  });
+
+  app.post<{
+    Params: { contractId: string };
+    Body: { signerPublicKey?: string; role?: string };
+  }>("/commitments/:contractId/rung2/consent", async (req) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    requireValidPublicKey(req.body.signerPublicKey ?? "", "signerPublicKey");
+    const role = req.body.role;
+    if (role !== "cooperative" && role !== "buyer") {
+      throw new BadRequestError(`role must be 'cooperative' or 'buyer', got ${role}`);
+    }
+
+    const commitment = await getCommitment(contractId);
+    const expectedAddress = role === "cooperative" ? commitment.cooperative : commitment.buyer;
+    if (req.body.signerPublicKey !== expectedAddress) {
+      throw new ForbiddenError(`signerPublicKey must match the commitment's ${role} address`);
+    }
+
+    const offChain = await getAllocationMembers(contractId);
+    if (offChain.length === 0) {
+      throw new BadRequestError("Cannot enable Rung 2 direct payouts: no member allocation ledger is recorded yet.");
+    }
+    const missingCount = offChain.filter((m) => !m.payout_address).length;
+    if (missingCount > 0) {
+      throw new BadRequestError(
+        `Cannot enable Rung 2 direct payouts: ${missingCount} member(s) lack a payout route.`,
+      );
+    }
+
+    const row = await recordRung2Consent({ contractId, role });
+    return {
+      contractId,
+      transparencyRung: row.transparency_rung,
+      coopMarginBps: row.coop_margin_bps,
+      rung2CoopConsented: row.rung2_coop_consented,
+      rung2BuyerConsented: row.rung2_buyer_consented,
+      rung2CoopSignedAt: row.rung2_coop_signed_at,
+      rung2BuyerSignedAt: row.rung2_buyer_signed_at,
+      rung2Active: row.transparency_rung === 2 && row.rung2_coop_consented && row.rung2_buyer_consented,
+      totalMembers: offChain.length,
+      membersWithRoutes: offChain.length,
+      membersMissingRoutes: 0,
     };
   });
 

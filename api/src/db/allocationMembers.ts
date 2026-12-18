@@ -12,6 +12,8 @@ import { pool } from "./pool.js";
 export interface StagedAllocationMember {
   phoneNumber: string;
   shareBps: number;
+  /** Optional Stellar payout address (G...) for Rung 2/3 direct payouts. */
+  payoutAddress?: string | null;
   /** Hex-encoded, fresh per member — never reused. */
   salt: string;
   /** Hex-encoded HMAC-SHA256(salt, phoneNumber) — what actually goes on-chain. */
@@ -23,6 +25,7 @@ export interface AllocationMemberRow {
   contract_id: string;
   share_bps: number;
   member_hash: string;
+  payout_address: string | null;
   created_at: string;
   erased_at: string | null;
 }
@@ -38,12 +41,13 @@ export interface AllocationMemberRow {
  * row referencing a hash nobody ever put on-chain.
  */
 export function stageAllocationMembers(
-  members: { phoneNumber: string; shareBps: number }[],
+  members: { phoneNumber: string; shareBps: number; payoutAddress?: string | null }[],
 ): StagedAllocationMember[] {
   return members.map((m) => {
     const salt = randomBytes(32).toString("hex");
     const memberHash = createHmac("sha256", Buffer.from(salt, "hex")).update(m.phoneNumber).digest("hex");
-    return { phoneNumber: m.phoneNumber, shareBps: m.shareBps, salt, memberHash };
+    const payoutAddress = typeof m.payoutAddress === "string" && m.payoutAddress.trim() ? m.payoutAddress.trim() : null;
+    return { phoneNumber: m.phoneNumber, shareBps: m.shareBps, payoutAddress, salt, memberHash };
   });
 }
 
@@ -54,9 +58,9 @@ export async function recordAllocationMembers(contractId: string, members: Stage
     await client.query("BEGIN");
     for (const m of members) {
       await client.query(
-        `INSERT INTO allocation_members (contract_id, phone_number, share_bps, salt, member_hash)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [contractId, m.phoneNumber, m.shareBps, m.salt, m.memberHash],
+        `INSERT INTO allocation_members (contract_id, phone_number, share_bps, payout_address, salt, member_hash)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [contractId, m.phoneNumber, m.shareBps, m.payoutAddress ?? null, m.salt, m.memberHash],
       );
     }
     await client.query("COMMIT");
@@ -72,12 +76,12 @@ export async function recordAllocationMembers(contractId: string, members: Stage
  * Never returns `phone_number` — no auth/session model exists yet (PRD
  * §17/MVP framing), so there's no way to gate who's allowed to see PII
  * through this API. Callers get the anonymized economic record
- * (`share_bps`, `member_hash`, whether it's been erased); the phone
+ * (`share_bps`, `member_hash`, `payout_address`, whether it's been erased); the phone
  * number itself is write-only through this API.
  */
 export async function getAllocationMembers(contractId: string): Promise<AllocationMemberRow[]> {
   const { rows } = await pool.query<AllocationMemberRow>(
-    `SELECT id, contract_id, share_bps, member_hash, created_at, erased_at
+    `SELECT id, contract_id, share_bps, member_hash, payout_address, created_at, erased_at
      FROM allocation_members WHERE contract_id = $1 ORDER BY created_at`,
     [contractId],
   );

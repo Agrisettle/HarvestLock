@@ -35,7 +35,7 @@ const steps = [
   {
     state: "Settled",
     fn: "settle()",
-    body: "Every stroop still held by the contract pays out. Balance afterward: zero.",
+    body: "Every stroop still held by the contract pays out. Balance afterward: zero. Under Rung 3 margin sharing, the cooperative receives its agreed service margin (coop_margin_bps) and the remainder flows directly to members by share.",
   },
 ];
 

@@ -220,6 +220,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(draftDetail)); // click row -> detail
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection's background poll (Draft is cancellable)
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection's background poll (Draft is reassignable)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's read
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR" })); // buildTx
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "abc" })); // submitTx
     fetchMock.mockResolvedValueOnce(jsonResponse(lockedDetail)); // post-lock refresh
@@ -253,9 +254,12 @@ describe("App", () => {
 
     fetchMock.mockResolvedValueOnce(jsonResponse([deliveredSummary]));
     fetchMock.mockResolvedValueOnce(jsonResponse(deliveredDetail));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's read
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_SETTLE_XDR" }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "def" }));
     fetchMock.mockResolvedValueOnce(jsonResponse(settledDetail));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // SettlementExplainer's rung-settings read
+    fetchMock.mockResolvedValueOnce(jsonResponse({ members: [] })); // SettlementExplainer's allocation read
 
     vi.mocked(wallet.connectWallet).mockResolvedValueOnce(thirdPartyWallet);
     vi.mocked(wallet.signTransactionXdr).mockResolvedValueOnce("SIGNED_SETTLE_XDR");
@@ -295,6 +299,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(draftDetail));
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection's background poll (Draft is cancellable)
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection's background poll (Draft is reassignable)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's read
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR" }));
 
     vi.mocked(wallet.connectWallet).mockResolvedValueOnce(detail.buyer);
