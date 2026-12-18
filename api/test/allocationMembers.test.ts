@@ -6,7 +6,10 @@ import {
   recordAllocationMembers,
   getAllocationMembers,
   eraseAllocationMember,
+  findAllocationMembersByPhone,
+  migratePlaintextAllocationPhones,
 } from "../src/db/allocationMembers.js";
+import { pool } from "../src/db/pool.js";
 
 /**
  * Against the real local Postgres — no mocks, same discipline as the rest
@@ -90,5 +93,50 @@ describe("db/allocationMembers", () => {
   it("eraseAllocationMember returns false for a hash that was never recorded", async () => {
     const found = await eraseAllocationMember("0".repeat(64));
     expect(found).toBe(false);
+  });
+
+  it("stores no plaintext phone numbers in the database and supports blind-index lookup", async () => {
+    const contractId = fakeContractId();
+    const phone = "+2348077788899";
+    const staged = stageAllocationMembers([{ phoneNumber: phone, shareBps: 10_000 }]);
+    await recordAllocationMembers(contractId, staged);
+
+    const { rows: rawRows } = await pool.query(
+      `SELECT phone_number, phone_encrypted, phone_blind_index, phone_key_id
+       FROM allocation_members WHERE contract_id = $1`,
+      [contractId],
+    );
+    expect(rawRows).toHaveLength(1);
+    expect(rawRows[0]!.phone_number).toBeNull();
+    expect(rawRows[0]!.phone_encrypted).toMatch(/^v1:/);
+    expect(JSON.stringify(rawRows[0])).not.toContain("8077788899");
+
+    const found = await findAllocationMembersByPhone(phone);
+    expect(found.some((r) => r.contract_id === contractId)).toBe(true);
+  });
+
+  it("migratePlaintextAllocationPhones encrypts legacy plaintext rows and nulls phone_number", async () => {
+    const contractId = fakeContractId();
+    const phone = "+2348066655544";
+    const [staged] = stageAllocationMembers([{ phoneNumber: phone, shareBps: 10_000 }]);
+    await pool.query(
+      `INSERT INTO allocation_members (contract_id, phone_number, share_bps, salt, member_hash)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [contractId, phone, staged!.shareBps, staged!.salt, staged!.memberHash],
+    );
+
+    const migrated = await migratePlaintextAllocationPhones();
+    expect(migrated).toBeGreaterThanOrEqual(1);
+
+    const { rows } = await pool.query(
+      `SELECT phone_number, phone_encrypted, phone_blind_index
+       FROM allocation_members WHERE contract_id = $1`,
+      [contractId],
+    );
+    expect(rows[0]!.phone_number).toBeNull();
+    expect(rows[0]!.phone_encrypted).toMatch(/^v1:/);
+
+    const found = await findAllocationMembersByPhone(phone);
+    expect(found.some((r) => r.contract_id === contractId)).toBe(true);
   });
 });
