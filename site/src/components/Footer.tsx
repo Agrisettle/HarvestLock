@@ -19,6 +19,7 @@ export function Footer() {
         </div>
 
         <div className="footer-links">
+          <a href="/cooperatives.html">For cooperatives</a>
           <a href="/roles.html">Roles &amp; responsibilities</a>
           <a href="https://github.com/Agrisettle/HarvestLock" target="_blank" rel="noreferrer">
             GitHub
