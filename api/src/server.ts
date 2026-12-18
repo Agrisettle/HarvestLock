@@ -12,12 +12,7 @@ import {
   getOracleRate,
   type Commitment,
 } from "./stellar/client.js";
-import {
-  assertDeployerBalance,
-  buildDeployAndInitializeTransaction,
-  deployContractInstance,
-  initializeArgs,
-} from "./stellar/deploy.js";
+import { assertDeployerBalance, deployContractInstance, initializeArgs } from "./stellar/deploy.js";
 import { buildInvokeTransaction, submitSignedTransaction, getTransactionStatus } from "./stellar/tx.js";
 import { upsertCommitment, listCommitments, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./db/commitments.js";
 import { pool } from "./db/pool.js";
@@ -399,26 +394,6 @@ interface InitializeBody {
   sourcePublicKey: string;
 }
 
-interface DeployAndInitializeBody extends InitializeBody {
-  floorPricePerUnit?: string;
-  callerBountyBps?: number;
-  draftExpirySecs?: string;
-  meta?: {
-    crop: string;
-    region: string;
-    season: number;
-    agreementHash: string;
-  };
-  priceIndexConfig?: {
-    oracleContract: string;
-    priceAsset: string;
-    maxAgeSecs: string;
-    participationBps: number;
-    bandBps: number;
-  } | null;
-  salt?: string;
-}
-
 export interface BuildServerOptions {
   /**
    * Overrides the SMS gateway chosen from SMS_PROVIDER. Tests use it to
@@ -585,128 +560,6 @@ export async function buildServer(options: BuildServerOptions = {}) {
     const contractId = await deployContractInstance();
     return reply.code(201).send({ contractId });
   });
-
-  // Atomic factory deployment: builds an unsigned transaction invoking
-  // `deploy_and_initialize` on FACTORY_CONTRACT_ID and returns the
-  // deterministically predicted contractId alongside the XDR.
-  // Legacy `/commitments/deploy` + `/commitments/:contractId/tx/initialize`
-  // remain available for commitments already deployed the old way.
-  app.post<{ Body: DeployAndInitializeBody }>(
-    "/commitments/tx/deploy-and-initialize",
-    async (req, reply) => {
-      const b = req.body;
-      requireValidPublicKey(b.buyer, "buyer");
-      requireValidPublicKey(b.cooperative, "cooperative");
-      requireValidPublicKey(b.warehouseOperator, "warehouseOperator");
-      requireValidContractId(b.token);
-      requireValidPublicKey(b.sourcePublicKey, "sourcePublicKey");
-      await requireNotBarred(b.buyer, "buyer");
-      await requireNotBarred(b.cooperative, "cooperative");
-      await requireKybVerified(kyb, b.buyer, "buyer");
-
-      let totalAmount: bigint;
-      if (typeof b.totalAmount !== "string" && typeof b.totalAmount !== "number") {
-        throw new BadRequestError(`totalAmount must be an integer, got ${b.totalAmount}`);
-      }
-      try {
-        totalAmount = BigInt(b.totalAmount);
-      } catch {
-        throw new BadRequestError(`totalAmount must be an integer, got ${b.totalAmount}`);
-      }
-      if (totalAmount <= 0n || totalAmount > I128_MAX) {
-        throw new BadRequestError(`totalAmount must be a positive 128-bit integer, got ${b.totalAmount}`);
-      }
-
-      for (const [field, value] of [
-        ["advance1Bps", b.advance1Bps],
-        ["advance2Bps", b.advance2Bps],
-      ] as const) {
-        if (!Number.isInteger(value) || value < 0 || value > 10_000) {
-          throw new BadRequestError(`${field} must be an integer between 0 and 10000, got ${value}`);
-        }
-      }
-
-      const claimWindowSecs = Number(b.claimWindowSecs);
-      if (!Number.isInteger(claimWindowSecs) || claimWindowSecs < MIN_CLAIM_WINDOW_SECS || claimWindowSecs > MAX_CLAIM_WINDOW_SECS) {
-        throw new BadRequestError(`claimWindowSecs must be between ${MIN_CLAIM_WINDOW_SECS} and ${MAX_CLAIM_WINDOW_SECS} seconds, got ${b.claimWindowSecs}`);
-      }
-      const remainderWindowSecs = Number(b.remainderWindowSecs);
-      if (!Number.isInteger(remainderWindowSecs) || remainderWindowSecs < MIN_REMAINDER_WINDOW_SECS || remainderWindowSecs > MAX_REMAINDER_WINDOW_SECS) {
-        throw new BadRequestError(`remainderWindowSecs must be between ${MIN_REMAINDER_WINDOW_SECS} and ${MAX_REMAINDER_WINDOW_SECS} seconds, got ${b.remainderWindowSecs}`);
-      }
-      const deliveryWindowSecs = Number(b.deliveryWindowSecs);
-      if (!Number.isInteger(deliveryWindowSecs) || deliveryWindowSecs < MIN_DELIVERY_WINDOW_SECS || deliveryWindowSecs > MAX_DELIVERY_WINDOW_SECS) {
-        throw new BadRequestError(`deliveryWindowSecs must be between ${MIN_DELIVERY_WINDOW_SECS} and ${MAX_DELIVERY_WINDOW_SECS} seconds, got ${b.deliveryWindowSecs}`);
-      }
-      if (!Number.isInteger(b.contractedQuantity) || b.contractedQuantity <= 0 || b.contractedQuantity > 0xffff_ffff) {
-        throw new BadRequestError(`contractedQuantity must be a positive integer (max 4294967295), got ${b.contractedQuantity}`);
-      }
-      if (
-        !Array.isArray(b.gradePriceBps) ||
-        b.gradePriceBps.length === 0 ||
-        b.gradePriceBps.some((bps) => !Number.isInteger(bps) || bps < 0 || bps > 10_000)
-      ) {
-        throw new BadRequestError(`gradePriceBps must be a non-empty array of integers between 0 and 10000, got ${JSON.stringify(b.gradePriceBps)}`);
-      }
-
-      let saltBuf: Buffer | undefined;
-      if (b.salt !== undefined) {
-        if (typeof b.salt !== "string" || !/^[0-9a-fA-F]{64}$/.test(b.salt)) {
-          throw new BadRequestError("salt must be a 64-character hex string (32 bytes)");
-        }
-        saltBuf = Buffer.from(b.salt, "hex");
-      }
-
-      const meta = b.meta ?? {
-        crop: "general",
-        region: "default",
-        season: new Date().getUTCFullYear(),
-        agreementHash: "00".repeat(32),
-      };
-      if (typeof meta.agreementHash !== "string" || !/^[0-9a-fA-F]{64}$/.test(meta.agreementHash)) {
-        throw new BadRequestError("meta.agreementHash must be a 64-character hex string (32 bytes)");
-      }
-
-      const result = await buildDeployAndInitializeTransaction(b.sourcePublicKey, {
-        buyer: b.buyer,
-        cooperative: b.cooperative,
-        warehouseOperator: b.warehouseOperator,
-        token: b.token,
-        totalAmount,
-        advance1Bps: b.advance1Bps,
-        advance2Bps: b.advance2Bps,
-        claimWindowSecs: BigInt(claimWindowSecs),
-        remainderWindowSecs: BigInt(remainderWindowSecs),
-        deliveryWindowSecs: BigInt(deliveryWindowSecs),
-        contractedQuantity: b.contractedQuantity,
-        gradePriceBps: b.gradePriceBps,
-        floorPricePerUnit: b.floorPricePerUnit !== undefined ? BigInt(b.floorPricePerUnit) : 0n,
-        callerBountyBps: b.callerBountyBps ?? 0,
-        draftExpirySecs: b.draftExpirySecs !== undefined ? BigInt(b.draftExpirySecs) : 0n,
-        meta,
-        oracleConfig: b.oracleConfig
-          ? {
-              oracleContract: b.oracleConfig.oracleContract,
-              priceAsset: b.oracleConfig.priceAsset,
-              maxAgeSecs: BigInt(b.oracleConfig.maxAgeSecs),
-              denominatedAmount: BigInt(b.oracleConfig.denominatedAmount),
-            }
-          : null,
-        priceIndexConfig: b.priceIndexConfig
-          ? {
-              oracleContract: b.priceIndexConfig.oracleContract,
-              priceAsset: b.priceIndexConfig.priceAsset,
-              maxAgeSecs: BigInt(b.priceIndexConfig.maxAgeSecs),
-              participationBps: b.priceIndexConfig.participationBps,
-              bandBps: b.priceIndexConfig.bandBps,
-            }
-          : null,
-        salt: saltBuf,
-      });
-
-      return reply.send(result);
-    },
-  );
 
   app.post<{ Params: { contractId: string }; Body: InitializeBody }>(
     "/commitments/:contractId/tx/initialize",
