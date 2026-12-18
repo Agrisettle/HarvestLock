@@ -33,6 +33,10 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
         roles: resolve(import.meta.dirname, 'roles.html'),
+        cooperatives: resolve(import.meta.dirname, 'cooperatives.html'),
+        cooperativesHa: resolve(import.meta.dirname, 'cooperatives-ha.html'),
+        cooperativesYo: resolve(import.meta.dirname, 'cooperatives-yo.html'),
+        cooperativesIg: resolve(import.meta.dirname, 'cooperatives-ig.html'),
       },
     },
   },
