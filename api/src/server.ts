@@ -71,6 +71,7 @@ import {
   type StatsCommitmentRow,
 } from "./stats.js";
 import { mediationRoutes } from "./mediationRoutes.js";
+import { jobRoutes } from "./jobs/routes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -1472,6 +1473,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
    */
   // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
   await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+
+  // The background job queue's operator view (issue #588): src/jobs/routes.ts.
+  await app.register(jobRoutes);
 
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);

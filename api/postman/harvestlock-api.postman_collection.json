@@ -2131,6 +2131,94 @@
                     }
                 }
             ]
+        },
+        {
+            "name": "Background jobs",
+            "description": "The job queue's operator view (issue #588, docs/job-queue.md). Needs the operator key.",
+            "item": [
+                {
+                    "name": "Job summary",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "x-operator-key",
+                                "value": "{{operatorKey}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/admin/jobs/summary",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "admin",
+                                "jobs",
+                                "summary"
+                            ]
+                        },
+                        "description": "Counts per job and status."
+                    }
+                },
+                {
+                    "name": "List dead jobs",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "x-operator-key",
+                                "value": "{{operatorKey}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/admin/jobs?status=dead&limit=50",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "admin",
+                                "jobs"
+                            ],
+                            "query": [
+                                {
+                                    "key": "status",
+                                    "value": "dead"
+                                },
+                                {
+                                    "key": "limit",
+                                    "value": "50"
+                                }
+                            ]
+                        },
+                        "description": "status may be queued, running, succeeded or dead (the default); name filters by job."
+                    }
+                },
+                {
+                    "name": "Retry a dead job",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "x-operator-key",
+                                "value": "{{operatorKey}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/admin/jobs/{{jobId}}/retry",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "admin",
+                                "jobs",
+                                "{{jobId}}",
+                                "retry"
+                            ]
+                        },
+                        "description": "Back to the queue with fresh attempts."
+                    }
+                }
+            ]
         }
     ],
     "variable": [
@@ -2213,6 +2301,16 @@
             "key": "signedKybChallengeXdr",
             "value": "",
             "description": "Paste the wallet-signed SEP-10 challenge here before Verify buyer with anchor."
+        },
+        {
+            "key": "operatorKey",
+            "value": "",
+            "description": "OPERATOR_API_KEY, for operator-only requests. Never commit a real one."
+        },
+        {
+            "key": "jobId",
+            "value": "",
+            "description": "A job id from List dead jobs, for Retry a dead job."
         }
     ]
 }

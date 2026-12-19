@@ -608,6 +608,62 @@ paths:
       responses:
         '200': { description: Withdrawn., content: { application/json: { schema: { $ref: '#/components/schemas/MediationEntry' } } } }
         default: { $ref: '#/components/responses/Error' }
+  /admin/jobs/summary:
+    get:
+      operationId: getJobSummary
+      summary: Background job counts per job and status (operator, issue #588)
+      description: Unfinished and dead jobs, and jobs that succeeded in the last day. Needs x-operator-key.
+      parameters:
+        - { $ref: '#/components/parameters/operatorKey' }
+      responses:
+        '200':
+          description: Counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        status: { type: string, enum: [queued, running, succeeded, dead] }
+                        count: { type: integer }
+                        oldest: { type: string, format: date-time }
+        default: { $ref: '#/components/responses/Error' }
+  /admin/jobs:
+    get:
+      operationId: listJobs
+      summary: Background jobs, dead ones by default (operator, issue #588)
+      parameters:
+        - { $ref: '#/components/parameters/operatorKey' }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [queued, running, succeeded, dead], default: dead } }
+        - { name: name, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Most recently updated first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs: { type: array, items: { $ref: '#/components/schemas/Job' } }
+        default: { $ref: '#/components/responses/Error' }
+  /admin/jobs/{id}/retry:
+    post:
+      operationId: retryJob
+      summary: Put a dead job back on the queue with fresh attempts (operator)
+      parameters:
+        - { $ref: '#/components/parameters/operatorKey' }
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9]{1,18}$' } }
+      responses:
+        '200': { description: Queued again., content: { application/json: { schema: { $ref: '#/components/schemas/Job' } } } }
+        default: { $ref: '#/components/responses/Error' }
   /transactions/{hash}:
     get:
       operationId: getTransactionStatus
@@ -856,6 +912,12 @@ components:
       required: true
       description: Stellar transaction hash, exactly 64 hexadecimal characters.
       schema: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
+    operatorKey:
+      name: x-operator-key
+      in: header
+      required: true
+      description: OPERATOR_API_KEY.
+      schema: { type: string }
   responses:
     Xdr:
       description: Unsigned transaction envelope XDR.
@@ -893,6 +955,23 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    Job:
+      type: object
+      required: [id, name, status, attempts, maxAttempts, runAt, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string, description: e.g. payouts.run, payouts.reconcile, maintenance.nightly, jobs.prune }
+        status: { type: string, enum: [queued, running, succeeded, dead] }
+        attempts: { type: integer }
+        maxAttempts: { type: integer }
+        runAt: { type: string, format: date-time }
+        lockedBy: { type: [string, 'null'] }
+        leaseExpiresAt: { type: [string, 'null'], format: date-time }
+        lastError: { type: [string, 'null'] }
+        payload: { type: object }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
     MediationEntry:
       type: object
       required: [id, kind, author, body, createdAt]
