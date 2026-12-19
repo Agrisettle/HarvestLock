@@ -41,3 +41,13 @@ services:
         sync: false
       - key: PORT
         value: "3000"
+      # Member payouts, see api/.env.example. SDP_API_KEY and OPERATOR_API_KEY
+      # are secrets: set them in the dashboard, never here.
+      - key: SDP_MODE
+        value: "off"
+      - key: SDP_BASE_URL
+        sync: false
+      - key: SDP_API_KEY
+        sync: false
+      - key: OPERATOR_API_KEY
+        sync: false
