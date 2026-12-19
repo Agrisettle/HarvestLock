@@ -74,6 +74,7 @@ import {
 } from "./stats.js";
 import { mediationRoutes } from "./mediationRoutes.js";
 import { evidenceRoutes } from "./evidenceRoutes.js";
+import { monitoringRoutes } from "./monitoringRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -1508,6 +1509,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
   await app.register(evidenceRoutes, {});
+
+  // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
+  await app.register(monitoringRoutes, {});
 
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);
