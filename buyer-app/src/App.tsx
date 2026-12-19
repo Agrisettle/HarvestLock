@@ -10,6 +10,14 @@ import {
   type CommitmentSummary,
 } from "./api";
 import { connectWallet, signTransactionXdr } from "./wallet";
+import {
+  available as passkeyAvailable,
+  checkLockPolicy,
+  provision as provisionPasskey,
+  savedAccount as savedPasskeyAccount,
+  signTransactionWithPasskey,
+  type StoredPasskeyAccount,
+} from "./passkey";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
 import { CreateCommitmentForm, type CreateCommitmentFields, parseGradePriceBps } from "./components/CreateCommitmentForm";
@@ -35,10 +43,19 @@ export default function App() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [walletAddress, setWalletAddress] = useState<string | null>(() => savedPasskeyAccount()?.address ?? null);
+  const [passkeyAccount, setPasskeyAccount] = useState<StoredPasskeyAccount | null>(() => savedPasskeyAccount());
+  const [passkeySupported, setPasskeySupported] = useState(false);
+  const [passkeyRegistering, setPasskeyRegistering] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void passkeyAvailable()
+      .then(setPasskeySupported)
+      .catch(() => setPasskeySupported(false));
+  }, []);
 
   const [showCreateForm, setShowCreateForm] = useState(false);
   // Buyer KYB (issue #11): `required` mirrors the API's KYB_ENFORCEMENT.
@@ -107,8 +124,25 @@ export default function App() {
   const handleConnectWallet = useCallback(() => {
     setWalletError(null);
     connectWallet()
-      .then(setWalletAddress)
+      .then((addr) => {
+        setPasskeyAccount(null);
+        setWalletAddress(addr);
+      })
       .catch((err: unknown) => setWalletError(err instanceof Error ? err.message : String(err)));
+  }, []);
+
+  const handleCreatePasskey = useCallback(async () => {
+    setWalletError(null);
+    setPasskeyRegistering(true);
+    try {
+      const account = await provisionPasskey();
+      setPasskeyAccount(account);
+      setWalletAddress(account.address);
+    } catch (err) {
+      setWalletError(err instanceof Error ? err.message : "Passkey registration failed");
+    } finally {
+      setPasskeyRegistering(false);
+    }
   }, []);
 
   // Build -> sign (Freighter) -> submit -> refresh, same shape as every
@@ -117,20 +151,35 @@ export default function App() {
   // instead. `lock` needs sourcePublicKey === buyer (require_auth in
   // lib.rs); `settle` has no auth requirement at all, so any connected
   // wallet's key works as the transaction source.
+  const signXdrForActiveWallet = useCallback(
+    (xdr: string, address: string) =>
+      passkeyAccount && passkeyAccount.address === address
+        ? signTransactionWithPasskey(xdr, address)
+        : signTransactionXdr(xdr, address),
+    [passkeyAccount],
+  );
+
   const handleAction = useCallback(
     (action: "lock" | "settle") => {
       if (!selectedId || !walletAddress) return;
+      if (action === "lock" && passkeyAccount && detail) {
+        const check = checkLockPolicy(detail.total_amount, "0", passkeyAccount.policy);
+        if (!check.allowed) {
+          setActionError(check.reason);
+          return;
+        }
+      }
       setActionError(null);
       setActionInFlight(true);
       buildTx(selectedId, action, walletAddress)
-        .then(({ xdr }) => signTransactionXdr(xdr, walletAddress))
+        .then(({ xdr }) => signXdrForActiveWallet(xdr, walletAddress))
         .then((signedXdr) => submitTx(signedXdr, selectedId))
         .then(() => getCommitment(selectedId))
         .then(setDetail)
         .catch((err: unknown) => setActionError(err instanceof Error ? err.message : String(err)))
         .finally(() => setActionInFlight(false));
     },
-    [selectedId, walletAddress],
+    [selectedId, walletAddress, passkeyAccount, detail, signXdrForActiveWallet],
   );
 
   // Deploy -> build initialize -> sign -> submit -> look it up. The
@@ -199,9 +248,16 @@ export default function App() {
           {walletAddress ? (
             <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
           ) : (
-            <button className="wallet-button" onClick={handleConnectWallet}>
-              Connect wallet
-            </button>
+            <>
+              <button className="wallet-button" onClick={handleConnectWallet}>
+                Connect wallet
+              </button>
+              {passkeySupported && (
+                <button className="wallet-button" onClick={handleCreatePasskey} disabled={passkeyRegistering}>
+                  {passkeyRegistering ? "Creating passkey…" : "Create passkey smart wallet"}
+                </button>
+              )}
+            </>
           )}
         </div>
       </header>
