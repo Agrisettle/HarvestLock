@@ -21,6 +21,19 @@
   "app.listMoreError": "Unable to load more commitments: {message}",
   "app.detailError": "Unable to load commitment {contractId}: {message}",
 
+  "invite.region": "Cooperative invite onboarding",
+  "invite.title": "Commitment draft invite",
+  "invite.loading": "Loading commitment invite…",
+  "invite.draftId": "Draft ID: {draftId}",
+  "invite.buyer": "Buyer: {buyer}",
+  "invite.accept": "Accept commitment draft",
+  "invite.accepting": "Accepting…",
+  "invite.accepted": "Commitment draft {draftId} accepted.",
+  "invite.unavailable": "Invite unavailable ({status})",
+  "invite.loadFailed": "Failed to load invite",
+  "invite.acceptFailedStatus": "Failed to accept ({status})",
+  "invite.acceptFailed": "Failed to accept invite",
+
   "common.percent": "{value}%",
 
   "language.label": "Language",
