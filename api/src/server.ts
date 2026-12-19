@@ -56,7 +56,8 @@ import {
   getRegradeNotifications,
   regradeLot,
 } from "./lotRegrades.js";
-import { networkPassphrase } from "./stellar/rpc.js";
+import { networkPassphrase, rpcPool } from "./stellar/rpc.js";
+import { InviteError, inviteStore } from "./invites.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -532,11 +533,124 @@ export async function buildServer(options: BuildServerOptions = {}) {
       app.log.error({ err }, "health check could not reach Postgres");
     }
 
+    // Public endpoint: expose health and latency only. Provider URLs can embed
+    // API keys and raw error text can leak internals, so neither is returned.
+    const providers = rpcPool.getMetrics().map((p, i) => ({
+      name: `provider-${i + 1}`,
+      healthy: p.healthy,
+      latencyMs: p.latencyMs,
+      consecutiveFailures: p.consecutiveFailures,
+    }));
+    const healthyRpcCount = providers.filter((p) => p.healthy).length;
+    const rpcStatus: "ok" | "degraded" | "unavailable" =
+      healthyRpcCount === 0
+        ? "unavailable"
+        : healthyRpcCount < providers.length
+          ? "degraded"
+          : "ok";
+
+    const smsConfigured = Boolean(process.env.SMS_PROVIDER_URL || process.env.TWILIO_ACCOUNT_SID);
+    const smsStatus: "ok" | "unconfigured" = smsConfigured ? "ok" : "unconfigured";
+
+    const incidents: Array<{
+      id: string;
+      title: string;
+      status: string;
+      updatedAt: string;
+      message: string;
+    }> = [];
+    const now = new Date().toISOString();
+    if (database === "unavailable") {
+      incidents.push({
+        id: "db-unavailable",
+        title: "Database connectivity issue",
+        status: "investigating",
+        updatedAt: now,
+        message: "API cannot reach the primary PostgreSQL database.",
+      });
+    }
+    if (rpcStatus === "unavailable") {
+      incidents.push({
+        id: "rpc-unavailable",
+        title: "Stellar RPC providers unreachable",
+        status: "investigating",
+        updatedAt: now,
+        message: "All configured Stellar RPC providers are currently unhealthy.",
+      });
+    }
+
+    // Liveness stays tied to the database alone: an RPC outage is reported in
+    // the payload but must not make orchestrators pull the API out of rotation.
     const ok = database === "ok";
-    return reply.code(ok ? 200 : 503).send({ ok, checks: { api: "ok", database } });
+    return reply.code(ok ? 200 : 503).send({
+      ok,
+      updatedAt: now,
+      checks: {
+        api: "ok",
+        database,
+        rpc: {
+          status: rpcStatus,
+          providers,
+        },
+        sms: {
+          status: smsStatus,
+        },
+      },
+      incidents,
+    });
   });
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
+
+  app.post<{
+    Body: { draftId?: string; buyerAddress?: string; phoneNumber?: string; ttlMs?: number };
+  }>("/invites", async (req, reply) => {
+    const { draftId, buyerAddress, phoneNumber, ttlMs } = req.body ?? {};
+    if (!draftId || !buyerAddress) {
+      return reply.code(400).send({ error: "draftId and buyerAddress are required" });
+    }
+    const result = await inviteStore.createInvite({ draftId, buyerAddress, phoneNumber, ttlMs });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{ Params: { token: string } }>("/invites/:token", async (req, reply) => {
+    try {
+      const invite = inviteStore.getInvite(req.params.token);
+      // Never echo the invitee's phone number back to whoever holds the link.
+      return reply.send({
+        token: invite.token,
+        draftId: invite.draftId,
+        buyerAddress: invite.buyerAddress,
+        expiresAt: invite.expiresAt,
+      });
+    } catch (err) {
+      if (err instanceof InviteError) {
+        const code = err.code === "NOT_FOUND" ? 404 : 410;
+        return reply.code(code).send({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { token: string }; Body: { cooperativeAddress?: string } }>(
+    "/invites/:token/accept",
+    async (req, reply) => {
+      const cooperativeAddress = req.body?.cooperativeAddress;
+      if (!cooperativeAddress) {
+        return reply.code(400).send({ error: "cooperativeAddress is required" });
+      }
+      try {
+        const result = inviteStore.acceptInvite(req.params.token, cooperativeAddress);
+        return reply.send(result);
+      } catch (err) {
+        if (err instanceof InviteError) {
+          const code = err.code === "NOT_FOUND" ? 404 : 410;
+          return reply.code(code).send({ error: err.message, code: err.code });
+        }
+        throw err;
+      }
+    },
+  );
 
   // Deploys a fresh, uninitialized contract instance (deployer-paid — no
   // party auth required for a bare deploy). The caller still has to drive

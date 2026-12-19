@@ -167,7 +167,14 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({ method: "GET", url: "/health" });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ ok: true, checks: { api: "ok", database: "ok" } });
+      const body = res.json();
+      expect(body.ok).toBe(true);
+      expect(body.checks.api).toBe("ok");
+      expect(body.checks.database).toBe("ok");
+      expect(["ok", "degraded", "unavailable"]).toContain(body.checks.rpc.status);
+      expect(Array.isArray(body.incidents)).toBe(true);
+      // Provider URLs may embed API keys and must never be published.
+      expect(JSON.stringify(body)).not.toContain(process.env.STELLAR_RPC_URL ?? "\u0000");
     },
     15_000,
   );
