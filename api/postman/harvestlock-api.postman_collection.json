@@ -2232,6 +2232,91 @@
                     }
                 }
             ]
+        },
+        {
+            "name": "Invites",
+            "item": [
+                {
+                    "name": "Create invite",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"draftId\": \"draft-1\",\n  \"buyerAddress\": \"{{buyerAddress}}\"\n}"
+                        },
+                        "url": {
+                            "raw": "{{baseUrl}}/invites",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "invites"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Get invite",
+                    "request": {
+                        "method": "GET",
+                        "url": {
+                            "raw": "{{baseUrl}}/invites/:token",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "invites",
+                                ":token"
+                            ],
+                            "variable": [
+                                {
+                                    "key": "token",
+                                    "value": ""
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Accept invite",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"cooperativeAddress\": \"{{coopAddress}}\"\n}"
+                        },
+                        "url": {
+                            "raw": "{{baseUrl}}/invites/:token/accept",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "invites",
+                                ":token",
+                                "accept"
+                            ],
+                            "variable": [
+                                {
+                                    "key": "token",
+                                    "value": ""
+                                }
+                            ]
+                        }
+                    }
+                }
+            ]
         }
     ],
     "variable": [

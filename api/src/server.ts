@@ -9,6 +9,7 @@ import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
+import { registerAdminRoutes } from "./admin/routes.js";
 import { StrKey, Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   clearReadCache,
@@ -74,6 +75,7 @@ import {
 } from "./stats.js";
 import { mediationRoutes } from "./mediationRoutes.js";
 import { evidenceRoutes } from "./evidenceRoutes.js";
+import { arbiterRoutes } from "./arbiterRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -454,6 +456,8 @@ export interface BuildServerOptions {
   kybDeps?: KybDeps;
   /** Overrides how `GET /stats` computes its figures (tests); production reads Postgres and the chain. */
   statsLoader?: () => Promise<ImpactStats>;
+  /** Pins the arbiter routes' clock, in unix seconds (tests). */
+  arbiterNowSecs?: () => number;
 }
 
 /** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
@@ -724,7 +728,36 @@ export async function buildServer(options: BuildServerOptions = {}) {
     },
   );
 
-  // Deploys a fresh, uninitialized contract instance (deployer-paid — no
+  const LEGACY_UNVERSIONED_PREFIXES = [
+    "/commitments",
+    "/transactions",
+    "/allocation-members",
+    "/kyb",
+    "/parties",
+  ];
+  const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
+
+  app.addHook("onRequest", async (req, reply) => {
+    const rawUrl = req.url;
+    const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+    if (
+      !pathOnly.startsWith("/v1/") &&
+      pathOnly !== "/v1" &&
+      LEGACY_UNVERSIONED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))
+    ) {
+      const target = `/v1${rawUrl}`;
+      reply
+        .header("Deprecation", "true")
+        .header("Sunset", API_SUNSET_DATE)
+        .header("Link", `<${target}>; rel="successor-version"`)
+        .redirect(target, 308);
+      return reply;
+    }
+  });
+
+  app.register(
+    async (app) => {
+      // Deploys a fresh, uninitialized contract instance (deployer-paid — no
   // party auth required for a bare deploy). The caller still has to drive
   // /tx/initialize + /transactions/submit to actually bring it to life.
   //
@@ -1508,6 +1541,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
   await app.register(evidenceRoutes, {});
+  // Arbiter console (issue #580): docs/arbiter-console.md.
+  await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
 
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);
@@ -1736,6 +1771,11 @@ export async function buildServer(options: BuildServerOptions = {}) {
       }
     );
   });
+    },
+    { prefix: "/v1" },
+  );
+
+  registerAdminRoutes(app);
 
   app.addHook("onClose", async () => {
     await pool.end();
