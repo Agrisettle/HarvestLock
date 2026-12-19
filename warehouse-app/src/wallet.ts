@@ -85,3 +85,20 @@ export async function signAuthEntry(entryXdr: string, address: string): Promise<
   }
   return result.signedAuthEntry;
 }
+
+/**
+ * Signs a plain-text message (SEP-53), for dispute evidence (issue #579):
+ * the API has no session, so it checks who submitted evidence, and who may
+ * read the timeline, by signature. Returns it base64-encoded, whichever
+ * shape (v4 string or v3 bytes) the installed Freighter sends back.
+ */
+export async function signMessage(message: string, address: string): Promise<string> {
+  const result = await withTimeout(freighterApi.signMessage(message, { address, networkPassphrase: NETWORK_PASSPHRASE }), 60_000);
+  throwIfError(result.error);
+  const signed = result.signedMessage;
+  if (!signed) throw new Error("Freighter returned no signature");
+  if (typeof signed === "string") return signed;
+  let binary = "";
+  for (const byte of signed as Uint8Array) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}

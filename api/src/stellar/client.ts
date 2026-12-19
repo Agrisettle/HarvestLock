@@ -144,6 +144,107 @@ export async function getOracleConfig(contractId: string): Promise<OracleConfig 
   return (await simulateRead(contractId, "get_oracle_config")) as OracleConfig | null;
 }
 
+/**
+ * Every address the contract names as an arbiter for this commitment: the
+ * escalation arbiter (`get_escalation_config`, who may call `arbiter_rule`)
+ * and the fee-funded arbiter (`get_arbiter_config`, #446), deduplicated.
+ * Empty when neither is configured. A read that fails (an older contract
+ * without the method, or an RPC error) counts as "no arbiter from that
+ * source", so callers using this to grant access fail closed.
+ */
+export async function getArbiters(contractId: string): Promise<string[]> {
+  const read = async (method: string) => {
+    try {
+      const cfg = (await simulateRead(contractId, method)) as { arbiter?: unknown } | null;
+      return typeof cfg?.arbiter === "string" ? [cfg.arbiter] : [];
+    } catch {
+      return [];
+    }
+  };
+  const found = [...(await read("get_escalation_config")), ...(await read("get_arbiter_config"))];
+  return [...new Set(found)];
+}
+
+/** A unit-variant contract enum decodes as a one-element array (see unwrapStatus). */
+function unwrapEnum(value: unknown): string | null {
+  if (Array.isArray(value) && value.length === 1 && typeof value[0] === "string") return value[0];
+  return typeof value === "string" ? value : null;
+}
+
+/** Mirrors `get_escalation_config` (#444): who may call `arbiter_rule`, and after how long. */
+export interface EscalationConfig {
+  arbiter: string;
+  negotiation_window_secs: bigint;
+}
+
+/** Mirrors `get_arbiter_config` (#446): the fee-funded arbiter who accepts, posts a bond and rules a split. */
+export interface ArbiterConfig {
+  arbiter: string;
+  fee_amount: bigint;
+  buyer_fee_bps: number;
+  bond_amount: bigint;
+  ruling_window_secs: bigint;
+}
+
+/** Mirrors `get_dispute_context`: the active dispute's reason and escalation window. */
+export interface DisputeContext {
+  reason: string;
+  escalation_deadline: bigint;
+  escalated: boolean;
+}
+
+/** Mirrors `get_arbitration_state` (#446). */
+export interface ArbitrationState {
+  phase: string;
+  buyer_fee_funded: boolean;
+  cooperative_fee_funded: boolean;
+  bond_held: bigint;
+  ruling_deadline: bigint;
+}
+
+/**
+ * The four reads the arbiter console (issue #580) needs. Each is null when
+ * the contract has no such config or state, or doesn't have the method:
+ * older deployments predate the arbiter roles.
+ */
+export async function getArbitrationView(contractId: string): Promise<{
+  escalation: EscalationConfig | null;
+  arbiter: ArbiterConfig | null;
+  context: DisputeContext | null;
+  arbitration: ArbitrationState | null;
+}> {
+  const read = async <T>(method: string): Promise<T | null> => {
+    try {
+      return ((await simulateRead(contractId, method)) as T | null) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const [escalation, arbiter, rawContext, rawState] = await Promise.all([
+    read<EscalationConfig>("get_escalation_config"),
+    read<ArbiterConfig>("get_arbiter_config"),
+    read<Record<string, unknown>>("get_dispute_context"),
+    read<Record<string, unknown>>("get_arbitration_state"),
+  ]);
+  const context = rawContext
+    ? {
+        reason: unwrapEnum(rawContext.reason) ?? "Other",
+        escalation_deadline: BigInt((rawContext.escalation_deadline as bigint | number | undefined) ?? 0),
+        escalated: Boolean(rawContext.escalated),
+      }
+    : null;
+  const arbitration = rawState
+    ? {
+        phase: unwrapEnum(rawState.phase) ?? "None",
+        buyer_fee_funded: Boolean(rawState.buyer_fee_funded),
+        cooperative_fee_funded: Boolean(rawState.cooperative_fee_funded),
+        bond_held: BigInt((rawState.bond_held as bigint | number | undefined) ?? 0),
+        ruling_deadline: BigInt((rawState.ruling_deadline as bigint | number | undefined) ?? 0),
+      }
+    : null;
+  return { escalation, arbiter, context, arbitration };
+}
+
 export interface OracleRate {
   price: bigint;
   timestamp: bigint;

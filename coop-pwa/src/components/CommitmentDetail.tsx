@@ -5,6 +5,7 @@ import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
+import { PayoutBoard } from "./PayoutBoard";
 import { AddressChip } from "./AddressChip";
 import { formatTokenAmount } from "../amount";
 import { useI18n, type Translate, type TranslatePlural } from "../i18n";
@@ -145,6 +146,7 @@ export function CommitmentDetail({
         onDisputeChanged={onDisputeChanged}
       />
       <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
+      {isCooperative && <PayoutBoard key={contractId} contractId={contractId} walletAddress={walletAddress} />}
 
       <dl className="party-grid">
         <div>

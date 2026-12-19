@@ -337,21 +337,32 @@ export interface BuyerVerificationStatus {
  */
 export async function getBuyerVerification(config: KybConfig, account: string): Promise<BuyerVerificationStatus> {
   const { rows } = await pool.query(
-    `(SELECT *, 'current' AS kind FROM buyer_verifications
-      WHERE account = $1 AND sep12_status = 'ACCEPTED' AND expires_at > now() AND anchor_domain = ANY($2)
-      ORDER BY checked_at DESC LIMIT 1)
-     UNION ALL
-     (SELECT *, 'latest' AS kind FROM buyer_verifications
-      WHERE account = $1 ORDER BY checked_at DESC LIMIT 1)`,
+    `SELECT * FROM buyer_verifications
+     WHERE account = $1 AND anchor_domain = ANY($2)
+     ORDER BY checked_at DESC LIMIT 1`,
     [account, config.trustedAnchors],
   );
-  const current = rows.find((r) => r.kind === "current");
-  const latest = rows.find((r) => r.kind === "latest");
+  const latestTrusted = rows[0] ? serializeRow(rows[0]) : null;
+  const isCurrent =
+    latestTrusted !== null &&
+    latestTrusted.sep12_status === "ACCEPTED" &&
+    latestTrusted.expires_at !== null &&
+    new Date(latestTrusted.expires_at).getTime() > Date.now();
+
+  let latest = latestTrusted;
+  if (!latest) {
+    const anyRows = await pool.query(
+      `SELECT * FROM buyer_verifications WHERE account = $1 ORDER BY checked_at DESC LIMIT 1`,
+      [account],
+    );
+    latest = anyRows.rows[0] ? serializeRow(anyRows.rows[0]) : null;
+  }
+
   return {
     account,
-    verified: Boolean(current),
-    current: current ? serializeRow(current) : null,
-    latest: latest ? serializeRow(latest) : null,
+    verified: isCurrent,
+    current: isCurrent ? latestTrusted : null,
+    latest,
   };
 }
 
@@ -364,4 +375,190 @@ export async function requireKybVerified(config: KybConfig, address: string, fie
       `${fieldName} ${address} has no current anchor KYB verification. Verify via POST /kyb/challenge and /kyb/verify first.`,
     );
   }
+}
+
+export interface KybNotification {
+  id: string;
+  account: string;
+  anchor_domain: string;
+  previous_status: string;
+  new_status: string;
+  reason: string | null;
+  created_at: string;
+  read_at: string | null;
+}
+
+export type Sep12Status = "ACCEPTED" | "PROCESSING" | "NEEDS_INFO" | "REJECTED";
+
+function requireSep12Status(status: unknown): Sep12Status {
+  if (typeof status !== "string" || !SEP12_STATUSES.has(status)) {
+    throw new BadRequestError(`status must be one of ACCEPTED, PROCESSING, NEEDS_INFO, REJECTED; got "${String(status)}"`);
+  }
+  return status as Sep12Status;
+}
+
+/**
+ * Records a SEP-12 status update for a buyer and notifies the buyer if
+ * an active ACCEPTED verification has lapsed.
+ */
+export async function recordKybStatusChange(
+  config: KybConfig,
+  params: {
+    account: string;
+    anchorDomain: string;
+    status: Sep12Status;
+    customerId?: string | null;
+    reason?: string | null;
+  },
+  onNotify?: (notification: KybNotification) => void | Promise<void>,
+): Promise<{ row: BuyerVerificationRow; lapsed: boolean; notification: KybNotification | null }> {
+  const prev = await getBuyerVerification(config, params.account);
+  const wasAccepted = prev.current !== null && prev.current.anchor_domain === params.anchorDomain;
+
+  const { rows } = await pool.query<BuyerVerificationRow & { checked_at: Date; expires_at: Date | null }>(
+    `INSERT INTO buyer_verifications (account, anchor_domain, sep12_status, sep12_customer_id, expires_at)
+     VALUES ($1, $2, $3, $4, CASE WHEN $3 = 'ACCEPTED' THEN now() + make_interval(days => $5) END)
+     RETURNING account, anchor_domain, sep12_status, sep12_customer_id, checked_at, expires_at`,
+    [params.account, params.anchorDomain, params.status, params.customerId ?? null, config.validityDays],
+  );
+  const row = serializeRow(rows[0]!);
+
+  let notification: KybNotification | null = null;
+  const lapsed = wasAccepted && params.status !== "ACCEPTED";
+  if (lapsed) {
+    const notifRes = await pool.query<KybNotification & { created_at: Date; read_at: Date | null }>(
+      `INSERT INTO kyb_notifications (account, anchor_domain, previous_status, new_status, reason)
+       VALUES ($1, $2, 'ACCEPTED', $3, $4)
+       RETURNING id, account, anchor_domain, previous_status, new_status, reason, created_at, read_at`,
+      [params.account, params.anchorDomain, params.status, params.reason ?? null],
+    );
+    const n = notifRes.rows[0]!;
+    notification = {
+      ...n,
+      created_at: new Date(n.created_at).toISOString(),
+      read_at: n.read_at ? new Date(n.read_at).toISOString() : null,
+    };
+    if (onNotify) await onNotify(notification);
+  }
+
+  return { row, lapsed, notification };
+}
+
+/**
+ * Handles a SEP-12 status callback webhook from a trusted anchor.
+ */
+export async function handleSep12Webhook(
+  config: KybConfig,
+  anchorDomain: unknown,
+  body: { account?: unknown; status?: unknown; id?: unknown; message?: unknown; reason?: unknown; customer?: Record<string, unknown> },
+  onNotify?: (notification: KybNotification) => void | Promise<void>,
+): Promise<{ row: BuyerVerificationRow; lapsed: boolean; notification: KybNotification | null }> {
+  const domain = requireTrustedAnchor(config, anchorDomain);
+  const payload = body.customer && typeof body.customer === "object" ? body.customer : body;
+  const account = requireAccount(payload.account);
+  const status = requireSep12Status(payload.status);
+  const customerId = typeof payload.id === "string" ? payload.id : null;
+  const reason =
+    typeof payload.message === "string"
+      ? payload.message
+      : typeof payload.reason === "string"
+        ? payload.reason
+        : null;
+
+  return recordKybStatusChange(config, { account, anchorDomain: domain, status, customerId, reason }, onNotify);
+}
+
+/**
+ * Periodically polls the anchor's SEP-12 /customer endpoint for all
+ * currently verified buyers. When a buyer's status changes from ACCEPTED,
+ * their verification lapses automatically and they are notified.
+ */
+export async function checkVerifiedBuyersKybStatus(
+  config: KybConfig,
+  deps: KybDeps = defaultKybDeps,
+  options: {
+    getAuthHeader?: (domain: string, account: string) => Promise<string | null> | string | null;
+    onNotify?: (notification: KybNotification) => void | Promise<void>;
+  } = {},
+): Promise<{ checked: number; lapsed: number; errors: Array<{ account: string; error: string }> }> {
+  if (config.trustedAnchors.length === 0) {
+    return { checked: 0, lapsed: 0, errors: [] };
+  }
+
+  const { rows: activeBuyers } = await pool.query<{
+    account: string;
+    anchor_domain: string;
+    sep12_customer_id: string | null;
+  }>(
+    `SELECT DISTINCT ON (account) account, anchor_domain, sep12_customer_id
+     FROM buyer_verifications
+     WHERE anchor_domain = ANY($1)
+     ORDER BY account, checked_at DESC`,
+    [config.trustedAnchors],
+  );
+
+  let checked = 0;
+  let lapsed = 0;
+  const errors: Array<{ account: string; error: string }> = [];
+
+  for (const buyer of activeBuyers) {
+    const current = await getBuyerVerification(config, buyer.account);
+    if (!current.verified) continue;
+
+    checked++;
+    try {
+      const anchor = await resolveAnchor(config, buyer.anchor_domain, deps);
+      const customerUrl = new URL(`${anchor.kycServer}/customer`);
+      customerUrl.searchParams.set("account", buyer.account);
+      if (buyer.sep12_customer_id) customerUrl.searchParams.set("id", buyer.sep12_customer_id);
+      if (config.customerType) customerUrl.searchParams.set("type", config.customerType);
+
+      const headers: Record<string, string> = {};
+      const auth = options.getAuthHeader ? await options.getAuthHeader(buyer.anchor_domain, buyer.account) : null;
+      if (auth) headers.Authorization = auth;
+
+      const res = await deps.fetch(customerUrl, { headers, signal: AbortSignal.timeout(15_000) });
+      const customer = await readJson(res, `${buyer.anchor_domain} SEP-12 customer`);
+      const status = res.status === 404 ? "NEEDS_INFO" : customer.status;
+      if ((!res.ok && res.status !== 404) || typeof status !== "string" || !SEP12_STATUSES.has(status)) {
+        throw new AnchorError(`${buyer.anchor_domain} returned no usable SEP-12 status (HTTP ${res.status})`);
+      }
+
+      if (status !== "ACCEPTED") {
+        const reason = typeof customer.message === "string" ? customer.message : null;
+        const result = await recordKybStatusChange(
+          config,
+          {
+            account: buyer.account,
+            anchorDomain: buyer.anchor_domain,
+            status: status as Sep12Status,
+            customerId: typeof customer.id === "string" ? customer.id : buyer.sep12_customer_id,
+            reason,
+          },
+          options.onNotify,
+        );
+        if (result.lapsed) lapsed++;
+      }
+    } catch (err) {
+      errors.push({ account: buyer.account, error: (err as Error).message });
+    }
+  }
+
+  return { checked, lapsed, errors };
+}
+
+export async function getBuyerKybNotifications(account: string): Promise<KybNotification[]> {
+  requireAccount(account);
+  const { rows } = await pool.query<KybNotification & { created_at: Date; read_at: Date | null }>(
+    `SELECT id, account, anchor_domain, previous_status, new_status, reason, created_at, read_at
+     FROM kyb_notifications
+     WHERE account = $1
+     ORDER BY created_at DESC`,
+    [account],
+  );
+  return rows.map((r) => ({
+    ...r,
+    created_at: new Date(r.created_at).toISOString(),
+    read_at: r.read_at ? new Date(r.read_at).toISOString() : null,
+  }));
 }

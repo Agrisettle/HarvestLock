@@ -173,6 +173,26 @@ IndexedDB via `fake-indexeddb`, plus 2 new `App.test.tsx` scenarios
 (queues on a network failure, then a successful retry clears it) —
 same fetch-mocking conventions as every other write action here.
 
+**Dispute timeline** (`src/components/EvidenceTimeline.tsx`, `src/evidence.ts`,
+issue #579): in the dispute section while a commitment is `Disputed`.
+After one wallet signature (good for ten minutes), the party sees chain
+events, warehouse intake, the mediation thread and every party's
+evidence in one list. It can add a note, a reading or a photo or
+document of up to 2 MB, each signed over its SHA-256, and can correct its
+own entries by superseding them. `src/evidence.ts` is byte-identical
+across buyer-app, coop-pwa and warehouse-app. Every string goes through the i18n catalog (`evidence.*`). See
+[`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+
+**Mediation thread** (`src/components/MediationThread.tsx`, `src/mediation.ts`,
+issue #582): inside the dispute section while a commitment is
+`Disputed`, a thread where the parties post messages and settlement
+offers, each signed in Freighter (`signMessage`, SEP-53), since the API
+has no session to identify them. An offer either resumes the deal or
+splits the remaining escrow by a percentage. Another party accepting it
+stages the matching resolution, which the dispute section's existing
+approve/finalize buttons complete; a split's status text says it's a
+split. Every string, system events included, goes through the i18n catalog (`mediation.*`). See [`../docs/mediation.md`](../docs/mediation.md).
+
 **Deferred, per `TASKS.md`**:
 - Phone-based auth (PRD §4.6) — needs the API's identity/session model decided first. Freighter is a stand-in, not this.
 - Allocation-ledger / per-member display — the API side is done (`api/HANDOFF.md`), nothing built for this frontend yet.
@@ -197,3 +217,21 @@ with `await expectNoA11yViolations(container);` for each state that
 matters (empty, error, pending, ready). `color-contrast` is disabled
 because jsdom can't compute it; contrast stays a manual and Lighthouse
 check (#145, #152).
+
+## Member payout board
+
+Shown on a commitment to its connected cooperative wallet. Loading asks Freighter
+to sign one message (no transaction); the API accepts it for 10 minutes. The last
+sync, with numbers already masked, is kept in `localStorage` for offline reading.
+A pending settlement batch shows an "Approve settlement payouts" button, which
+sends the same cooperative signature to release that batch (#518).
+
+## Member claim landing page
+
+`claim.html` (built from `src/claim/`) is a separate small entry for the SMS
+invite link (`/coop/claim.html?token=...`). It verifies the token through the
+public claim API, shows the amount, stage and source commitment, and records
+`cash_out` or `keep`. It uses system fonts, no images and no wallet SDK; the
+claim route loads about 73 KB gzip in the production build. English, Hausa,
+Yoruba and Igbo copy live in `src/claim/claimI18n.ts`; the non-English drafts
+still need review by a native speaker.

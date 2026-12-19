@@ -205,6 +205,26 @@ points to the estimate on the new commitment's page. Checked in a real
 headless Chromium against mocked API responses, not against live
 Reflector.
 
+**Dispute timeline** (`src/components/EvidenceTimeline.tsx`, `src/evidence.ts`,
+issue #579): in the dispute section while a commitment is `Disputed`.
+After one wallet signature (good for ten minutes), the party sees chain
+events, warehouse intake, the mediation thread and every party's
+evidence in one list. It can add a note, a reading or a photo or
+document of up to 2 MB, each signed over its SHA-256, and can correct its
+own entries by superseding them. `src/evidence.ts` is byte-identical
+across buyer-app, coop-pwa and warehouse-app. See
+[`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+
+**Mediation thread** (`src/components/MediationThread.tsx`, `src/mediation.ts`,
+issue #582): inside the dispute section while a commitment is
+`Disputed`, a thread where the parties post messages and settlement
+offers, each signed in Freighter (`signMessage`, SEP-53), since the API
+has no session to identify them. An offer either resumes the deal or
+splits the remaining escrow by a percentage. Another party accepting it
+stages the matching resolution, which the dispute section's existing
+approve/finalize buttons complete; a split's status text says it's a
+split. See [`../docs/mediation.md`](../docs/mediation.md).
+
 **Accessibility pass** (issue #9, alongside coop-pwa and warehouse-app):
 skip-to-content link matching `site/`'s, `<main>` focusable as its
 target, `role="alert"`/`role="status"` on every error, loading and

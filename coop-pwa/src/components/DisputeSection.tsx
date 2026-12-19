@@ -10,6 +10,8 @@ import {
 } from "../api";
 import { useI18n } from "../i18n";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
+import { MediationThread } from "./MediationThread";
+import { EvidenceTimeline } from "./EvidenceTimeline";
 
 /** Mirrors lib.rs's flag_dispute() reachable-state range — Locked through Delivered, never Draft (nothing escrowed yet to freeze) and never a terminal status. */
 const DISPUTABLE_STATUSES = new Set([
@@ -152,6 +154,9 @@ export function DisputeSection({
   }
 
   const isPendingSigner = proposal?.pending_entries.some((e) => e.address === walletAddress) ?? false;
+  // A split comes from an offer accepted in mediation (#582) and needs only
+  // the buyer and the cooperative; a plain resolution needs all three.
+  const isSplit = proposal?.method === "resolve_dispute_split";
   const iAmProposer = proposal?.proposer_address === walletAddress;
 
   return (
@@ -176,12 +181,12 @@ export function DisputeSection({
       )}
 
       {proposal?.status === "pending" && iAmProposer && (
-        <p className="cancel-status" role="status">{t("dispute.proposed")}</p>
+        <p className="cancel-status" role="status">{t(isSplit ? "dispute.splitProposed" : "dispute.proposed")}</p>
       )}
 
       {proposal?.status === "pending" && isPendingSigner && (
         <>
-          <p className="cancel-status" role="status">{t("dispute.otherWants")}</p>
+          <p className="cancel-status" role="status">{t(isSplit ? "dispute.splitOtherWants" : "dispute.otherWants")}</p>
           <button className="action-button secondary" onClick={handleApprove} disabled={busy}>
             {busy ? t("dispute.approving") : t("dispute.approve")}
           </button>
@@ -201,6 +206,17 @@ export function DisputeSection({
       {proposal?.status === "ready" && !iAmProposer && (
         <p className="cancel-status" role="status">{t("dispute.approvedWaitingProposer")}</p>
       )}
+
+      {disputed && (
+        <MediationThread
+          commitment={commitment}
+          contractId={contractId}
+          walletAddress={walletAddress}
+          onProposalStaged={refresh}
+        />
+      )}
+
+      {disputed && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
     </div>
   );
 }

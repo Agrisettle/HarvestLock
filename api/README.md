@@ -167,7 +167,10 @@ drifts from `src/server.ts`.
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/health` | Liveness check. |
+| GET | `/health` | Liveness and public status. Returns `ok` (database reachable), per-component `checks` (database, RPC provider health and latency without URLs, SMS configuration) and active `incidents`. RPC outages are reported but do not fail liveness. |
+| POST | `/invites` | Create a single-use cooperative invite link for a commitment draft (`draftId`, `buyerAddress`, optional `phoneNumber`, `ttlMs`). Returns `token`, `inviteUrl`, `expiresAt`, `smsSent`. **Limitations:** invites are held in memory (lost on restart) and no SMS provider is wired in yet, so `smsSent` is `false` until a sender is configured. |
+| GET | `/invites/:token` | Read an open invite. Returns 404 (unknown), 410 (expired or already used). |
+| POST | `/invites/:token/accept` | Accept an invite as a cooperative (`cooperativeAddress`). Single use. |
 | GET | `/version` | Build-time commit SHA and UTC build timestamp. Does not depend on Postgres. |
 | POST | `/commitments/deploy` | Deploys a fresh, uninitialized escrow contract instance. Deployer-paid, no party auth. |
 | POST | `/commitments/:contractId/tx/initialize` | Builds unsigned `initialize` XDR. Must be signed by the intended buyer. Address fields are validated (`StrKey`) before building. Optionally takes `oracleConfig` (PRD §16.3 oracle staleness bound — see below); omit or pass `null` for a plain deal that needs no conversion. |
@@ -289,6 +292,47 @@ oracle, an asset the oracle doesn't quote, or a quote older than
 `maxAgeSecs` surfaces as a 409 with the contract's own code/name (or a
 404 if the commitment's contract was never initialized), not a
 quietly-wrong number and not an opaque 500.
+
+**Public impact statistics** (`GET /stats`, `src/stats.ts`, issue #577):
+commitment counts by live on-chain status, per-token volume committed and
+settled, amounts paid to cooperatives by the contract's own figures, and
+the median observed time from delivery to settlement. Recomputed at most
+once a day, because a run reads every known commitment's state from
+chain. Concurrent requests share one recompute, and a failed recompute
+keeps serving the previous figures. Each response names its network.
+Payments to member farmers are `null` until SDP is integrated. The method
+for every figure is in [`../docs/impact-stats.md`](../docs/impact-stats.md);
+the public site's "By the numbers" section reads this route.
+`test/stats.test.ts` is network-free (pure functions plus the route with
+an injected loader).
+
+**Dispute evidence and timeline** (`src/evidence.ts`, `src/evidenceRoutes.ts`,
+`src/db/evidence.ts`, migration `018_dispute_evidence.sql`, issue #579):
+while a commitment is `Disputed`, its parties submit notes, readings and
+files (`POST /commitments/:contractId/evidence`). Each is signed over its
+content's SHA-256 and can't be edited, only superseded; a trigger rejects
+`UPDATE` and `DELETE` on the tables. `GET .../evidence/timeline` merges
+observed chain events, intake records, the mediation thread and evidence.
+Its readers are the parties and the arbiter (named by the contract's
+`get_escalation_config`/`get_arbiter_config`, read via `getArbiters` in
+`src/stellar/client.ts`) with a ten-minute signed read, or the operator.
+See [`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+`test/evidence.test.ts` needs Postgres and fakes the chain at the module
+boundary.
+
+**Mediation thread** (`src/mediation.ts`, `src/mediationRoutes.ts`,
+`src/db/mediation.ts`, migration `017_mediation.sql`, issue #582): while
+a commitment is `Disputed`, `GET/POST /commitments/:contractId/mediation…`
+hold a per-dispute thread of messages and settlement offers. Every write
+is SEP-53-signed by the party. Accepting an offer stages `resolve_dispute`
+(resume) or `resolve_dispute_split(cooperative_bps)` (split) as a
+multi-party proposal through the same propose/sign/finalize machinery as
+the existing dispute routes. `GET .../tx/resolve-dispute/propose` now also
+returns an active `resolve_dispute_split` proposal. The flow, the exact
+signed text and what isn't built yet are in
+[`../docs/mediation.md`](../docs/mediation.md). `test/mediation.test.ts`
+needs Postgres (like `server.test.ts`) and fakes the chain at the module
+boundary.
 
 **`settle`'s payout math genuinely consumes this now.** PRD §4.2 names
 three different options for who bears FX risk between lock-in and
@@ -432,78 +476,11 @@ development can opt in with an origin such as `http://localhost:5173`.
 CORS only controls whether browsers expose responses to scripts. It is not
 authentication or a substitute for the contract's signature checks.
 
-## Rate limiting — and what a 429 actually looks like (for frontends/backoff)
+## Rate limiting and audit
 
-Every route is rate-limited globally, per client IP: **100 requests per
-rolling minute** (`@fastify/rate-limit`, registered in `src/server.ts`;
-skipped under `NODE_ENV=test` so test suites' rapid-fire requests don't
-trip it). This section documents the *observed* wire behavior — verified
-by running the server and bursting past the limit with `curl`, not read
-off the plugin's docs — because three frontends poll this API and need to
-back off correctly instead of hammering it.
+Run migration 014 and configure a private random AUDIT_HMAC_KEY (at least 32 characters) before starting the API. Keep it stable across instances. Mutation records contain keyed digests of identity and request, route templates, validated contract IDs, status and timestamp. Appends happen after response. Monitor audit append failures, since a failed append cannot undo a submitted transaction. See [nightly maintenance and receipts](../docs/runbooks/member-access.md).
 
-The 100/minute value is an explicit initial budget for the current
-transaction flow. A single-signer transaction normally spends two API
-requests: build the unsigned XDR, then submit the wallet-signed XDR;
-wallet signing itself is local. A staged three-party transaction spends
-at most four: propose, collect two other parties' signatures, then submit.
-That leaves capacity for up to 25 staged transactions per minute before
-polling. Each active proposal's 10-second waiting-state poll costs six
-requests per minute, so the theoretical ceiling is lower when several
-flows are waiting at once. All callers sharing one egress IP (for example,
-users behind the same NAT) share this budget. This is a starting abuse
-control setting, not a measured production capacity claim; review it
-against pilot traffic before launch, and use a shared limiter store if
-multiple API instances need a coordinated per-IP limit.
-
-**Yes, a 429 carries `Retry-After`.** A request past the limit gets:
-
-```
-HTTP/1.1 429 Too Many Requests
-x-ratelimit-limit: 100
-x-ratelimit-remaining: 0
-x-ratelimit-reset: 60
-retry-after: 60
-content-type: application/json; charset=utf-8
-
-{"statusCode":429,"error":"Too Many Requests","message":"Rate limit exceeded, retry in 1 minute"}
-```
-
-What a client should key off:
-
-- **`retry-after`** — whole **seconds remaining in the current window**,
-  recomputed per response and observed counting down in real time (e.g.
-  8, then 3 five seconds later). It is not a fixed constant and not a
-  "cooldown from now" — it's time until this client's window resets, so
-  sleep that long and then retry. Once the window expires, the very next
-  request succeeds with a fresh budget (observed: 200 with
-  `x-ratelimit-remaining: 99` immediately after expiry).
-- **`x-ratelimit-remaining` / `x-ratelimit-reset`** — also present on
-  *successful* responses (`x-ratelimit-remaining` counts down from 99),
-  so a well-behaved client can throttle proactively *before* ever
-  hitting a 429 rather than discovering the limit the hard way.
-- **The 429 body** is the same `{statusCode, error, message}` shape as
-  every other error in this API (see `setErrorHandler` in
-  `src/server.ts`) — no special-casing needed on the parse path.
-- **The limit is per client IP, shared across all routes** — it is not
-  per endpoint and not per frontend. Budget for transaction requests
-  and 10-second proposal polls together; multiple frontends from the
-  same NAT'd egress IP share one budget. Don't retry a 429 immediately or on a fixed
-  short interval — wait the advertised `retry-after` (jitter optional
-  but harmless).
-
-One historical footnote worth knowing, since it's why this section
-exists: the limiter registration in `src/server.ts` used **not** to be
-awaited, and `@fastify/rate-limit` attaches itself via an `onRoute`
-hook, which Fastify only fires for routes defined *after* the plugin
-body runs — an un-awaited `app.register()` defers that body until boot,
-i.e. after every route was already defined. The practical result was
-that the limiter silently never engaged on any route: bursts well past
-100 requests produced no 429 and not a single `x-ratelimit-*` header.
-Registration is now awaited (`await app.register(rateLimit, ...)`), and
-`test/server.test.ts` carries a regression test that builds an instance
-with the limiter enabled and asserts the 429 + `retry-after` behavior
-above, so this can't quietly break again.
+Postgres shares fixed windows across replicas. Set positive integer requests per minute with LIMIT_READS (100), LIMIT_SIMULATE (30, including other writes), LIMIT_SUBMIT (20) and LIMIT_OTP (5). Deploy and KYB retain route overrides. The key uses a server-verified session.userId if installed before the limiter, otherwise req.ip. Never populate it from client headers. This API currently uses the IP fallback by default. On HTTP 429 wait Retry-After seconds. Count structured rate_limit_hits_total warning events by group across instances. The count field is process-local.
 
 ## Contract rejections — 409 with a structured `contractError`
 
@@ -968,3 +945,57 @@ which the live end-to-end test caught as a failed assertion, not a crash.
   of real usage.
 See `../TASKS.md` for the full, current backlog and `../HANDOFF.md` for
 project-wide state.
+
+## Member payouts
+
+`SDP_MODE` is `off`, `sandbox` or `live` (see `.env.example`). `live` implements
+the typed SDP client in `src/sdp/client.ts` (#517): auth (API key or operator
+login), disbursement create/instructions/start, receiver polling, retries with
+idempotency keys derived from commitment/member hash/tranche, and typed errors.
+
+| Route | Who |
+|---|---|
+| `GET /commitments/:contractId/payouts` | cooperative, operator |
+| `POST /commitments/:contractId/payouts` `{tranche, amount}` | operator |
+| `POST /commitments/:contractId/payout-batches/:batchId/approve` | cooperative (one SEP-53 signature) |
+| `POST /payouts/:payoutId/phone` `{phoneNumber}` | cooperative, operator |
+| `POST /payouts/:payoutId/resend` | cooperative, operator |
+| `POST /payouts/:payoutId/cash` and `/return` `{reason}` | cooperative, operator |
+| `GET /commitments/:contractId/reconciliation` | cooperative, operator |
+| `GET /payouts/claim/:token` and `POST .../choice` `{choice}` | public bearer token (returns no phone/hash) |
+| `POST /webhooks/sdp` | SDP HMAC signature + timestamp window |
+
+On a `Settled` commitment, `observeCommitment` creates one remainder batch with
+largest-remainder member payouts whose sum equals the cooperative payout (#518).
+Replays find the existing batch. The worker sends nothing until the cooperative
+approves the batch with its signature.
+
+`POST /webhooks/sdp` verifies `X-SDP-Signature: sha256=<HMAC-SHA256(secret,
+timestamp + "." + rawBody)>` and a ±5 minute `X-SDP-Timestamp` window, stores
+each event id once for replay protection, ignores stale/out-of-order events,
+and rejects unknown payment ids with 404 (#519).
+
+Every new payout gets a random claim token in `payout_invites` (#520). The
+public claim routes return amount, tranche and source commitment, never a phone
+number or member hash, and record one `cash_out` or `keep` choice.
+
+The operator sends `x-operator-key`. A cooperative (a `G...` account) signs
+`HarvestLock:payouts:<contractId>:<ms timestamp>` with SEP-53 and sends
+`x-timestamp` and `x-signature`.
+
+Two scheduled commands do the work; neither is scheduled by `render.yaml`:
+
+- `npm run payouts -- run` (every few minutes): send, poll, retry after 1 h, 6 h
+  and 24 h, remind unclaimed members every 2 days, escalate.
+- `npm run payouts -- reconcile` (daily): compare chain, provider and records,
+  store a report and exit non-zero with an `ALERT` line on any mismatch.
+
+Payout states: `pending`, `paid`, `failed`, `unclaimed`, `reissued`, `returned`,
+`paid_cash`. Every move is written to `payout_transitions`. Escalation flags the
+payout on the board and logs it; no message is sent to the lead. The reminder SMS
+is English only and has not had the translation review the other templates had.
+
+**Still not done:** no live SDP call has been run against a real tenant from
+this repo (tests use a recorded/fake SDP transport); TIRM screening is still
+required before any real payout; the claim page copy has English, Hausa, Yoruba
+and Igbo drafts that still need native-speaker review.

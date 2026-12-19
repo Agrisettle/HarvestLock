@@ -107,7 +107,12 @@ beforeEach(() => {
   // otherwise it would steal a response meant for something else.
   // FxEstimateSection.test.tsx covers the oracle-configured paths.
   vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
-    String(url).endsWith("/oracle-config") ? Promise.resolve(jsonResponse({ config: null })) : fetchMock(url, init),
+    String(url).endsWith("/oracle-config")
+      ? Promise.resolve(jsonResponse({ config: null }))
+      : // MediationThread (#582) reads /mediation for a disputed commitment, same reasoning.
+        String(url).endsWith("/mediation")
+        ? Promise.resolve(jsonResponse({ disputed: false, disputeDeadline: null, entries: [] }))
+        : fetchMock(url, init),
   );
   vi.mocked(wallet.connectWallet).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();

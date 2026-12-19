@@ -1,5 +1,11 @@
 import Fastify, { type FastifyBaseLogger } from "fastify";
 import cors from "@fastify/cors";
+import { bucket, identity, budget, WindowStore, onExceeded } from "./limits.js";
+import { registerSponsor } from "./stellar/coopSponsor.js";
+import { registerPayoutRoutes } from "./payouts/routes.js";
+import { registerSdpWebhookRoutes } from "./payouts/webhooks.js";
+import { createSettlementBatch, settledPayoutAmount } from "./payouts/payouts.js";
+import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
@@ -27,16 +33,49 @@ import {
 } from "./notifications.js";
 import { smsProviderFromEnv, type SmsProvider } from "./sms/provider.js";
 import {
+  checkVerifiedBuyersKybStatus,
   kybConfigFromEnv,
   createKybChallenge,
   verifyBuyerWithAnchor,
+  getBuyerKybNotifications,
   getBuyerVerification,
+  handleSep12Webhook,
   requireKybVerified,
   defaultKybDeps,
   type KybConfig,
   type KybDeps,
 } from "./kyb.js";
-import { networkPassphrase } from "./stellar/rpc.js";
+import {
+  formatWithholdingReportCsv,
+  generateWithholdingReport,
+  recordWithholdingPayment,
+  type RecordWithholdingInput,
+} from "./withholdingTax.js";
+import {
+  bookDeliverySlot,
+  getWarehouseCalendar,
+  setWarehouseCapacity,
+} from "./warehouseBookings.js";
+import {
+  getLotRegradeHistory,
+  getRegradeNotifications,
+  regradeLot,
+} from "./lotRegrades.js";
+import { networkPassphrase, rpcPool } from "./stellar/rpc.js";
+import { InviteError, inviteStore } from "./invites.js";
+import {
+  computeImpactStats,
+  createStatsCache,
+  readChainStates,
+  statsNetwork,
+  PAYOUT_DURATIONS_SQL,
+  STATS_COMMITMENTS_SQL,
+  type ImpactStats,
+  type StatsCommitmentRow,
+} from "./stats.js";
+import { mediationRoutes } from "./mediationRoutes.js";
+import { evidenceRoutes } from "./evidenceRoutes.js";
+import { arbiterRoutes } from "./arbiterRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -158,6 +197,17 @@ async function observeCommitment(
   await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
     log.warn({ err }, "failed to record SMS notification events");
   });
+  // #518: a settled commitment queues its member remaining payout for the
+  // cooperative's one-signature approval. Idempotent on replay; best effort so
+  // an SDP/Postgres hiccup never turns an on-chain settlement into an error.
+  if (commitment.status === "Settled") {
+    const total = settledPayoutAmount(commitment);
+    if (total > 0n) {
+      await createSettlementBatch(contractId, total).catch((err: unknown) => {
+        log.warn({ err }, "failed to create settlement payout batch");
+      });
+    }
+  }
 }
 
 async function applySubmitSideEffects(
@@ -404,10 +454,49 @@ export interface BuildServerOptions {
   /** Overrides KYB env config and the anchor network layer (tests). */
   kybConfig?: KybConfig;
   kybDeps?: KybDeps;
+  /** Overrides how `GET /stats` computes its figures (tests); production reads Postgres and the chain. */
+  statsLoader?: () => Promise<ImpactStats>;
+  /** Pins the arbiter routes' clock, in unix seconds (tests). */
+  arbiterNowSecs?: () => number;
+}
+
+/** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
+async function loadImpactStats(): Promise<ImpactStats> {
+  const { rows } = await pool.query<StatsCommitmentRow>(STATS_COMMITMENTS_SQL);
+  const chain = await readChainStates(
+    rows.map((r) => r.contract_id),
+    (contractId) => getCommitment(contractId),
+  );
+  const durations = await pool.query<{ secs: number }>(PAYOUT_DURATIONS_SQL);
+  return computeImpactStats({
+    rows,
+    chain,
+    payoutDurationsSecs: durations.rows.map((r) => Number(r.secs)),
+    network: statsNetwork(networkPassphrase),
+    now: new Date(),
+  });
 }
 
 export async function buildServer(options: BuildServerOptions = {}) {
   const app = Fastify({ logger: true });
+
+  // Keep the exact JSON bytes for webhook signature checks while preserving
+  // normal parsed JSON for every other route.
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    const raw = typeof body === "string" ? body : "";
+    (req as typeof req & { rawBody?: string }).rawBody = raw;
+    if (!raw.trim()) return done(null, {});
+    try {
+      done(null, JSON.parse(raw));
+    } catch {
+      // Keep Fastify's default wording and 400 status for malformed JSON.
+      const bad = new Error("Body is not valid JSON but content-type is set to 'application/json'") as Error & {
+        statusCode?: number;
+      };
+      bad.statusCode = 400;
+      done(bad, undefined);
+    }
+  });
 
   // Resolved once at boot so a misconfigured gateway (SMS_PROVIDER=termii
   // without its key, an unknown SMS_LOCALE) fails the process at startup,
@@ -428,33 +517,13 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // not authentication: transaction writes still rely on contract auth.
   app.register(cors, { origin: configuredCorsOrigins() });
 
-  // Global, per-IP -- a normal single-signer transaction takes two API
-  // calls (build XDR, submit signed XDR); wallet signing is local. A
-  // staged three-party transaction takes at most four (propose, two
-  // signer submissions, final submit). The 100/minute ceiling therefore
-  // allows 25 staged transactions/minute before polling; a waiting
-  // proposal's 10-second poll costs six requests/minute per active client.
-  // This is a starting abuse-control budget, not a measured capacity
-  // claim; all clients behind one NAT share it. Revisit from production
-  // traffic before a pilot and use a shared store if multiple API
-  // instances must enforce one per-IP budget. Skipped in tests so suites'
-  // rapid-fire requests against one shared `app` don't trip it.
-  //
-  // The `await` on register() is load-bearing, not decoration:
-  // @fastify/rate-limit attaches itself via an `onRoute` hook (see its
-  // index.js), and Fastify runs onRoute hooks synchronously at
-  // route-definition time. An un-awaited app.register() defers the
-  // plugin body until boot -- i.e. after every route below was already
-  // defined -- so the hook saw zero routes and the limiter silently
-  // never engaged: verified pre-fix that 110 rapid requests produced no
-  // 429 and not a single x-ratelimit-* header on any response. This is
-  // also why the plugin's own README always shows
-  // `await fastify.register(...)`. A 429 from this limiter does carry
-  // `Retry-After` (seconds remaining in the window) -- observed and
-  // documented in api/README.md's "Rate limiting" section, which is
-  // what the three frontends' backoff logic should key off.
+  // Await registration before defining routes so onRoute installs the hook.
   if (process.env.NODE_ENV !== "test") {
-    await app.register(rateLimit, { max: 100, timeWindow: "1 minute" });
+    installAudit(app);
+    await app.register(rateLimit, {
+      store: WindowStore, timeWindow: 60_000, max: budget, onExceeded,
+      keyGenerator: req => bucket(req.method, req.routeOptions.url ?? "") + ":" + identity(req),
+    });
   }
 
   // Explicit, not left to Fastify's own default handler (audit finding,
@@ -532,11 +601,132 @@ export async function buildServer(options: BuildServerOptions = {}) {
       app.log.error({ err }, "health check could not reach Postgres");
     }
 
+    // Public endpoint: expose health and latency only. Provider URLs can embed
+    // API keys and raw error text can leak internals, so neither is returned.
+    const providers = rpcPool.getMetrics().map((p, i) => ({
+      name: `provider-${i + 1}`,
+      healthy: p.healthy,
+      latencyMs: p.latencyMs,
+      consecutiveFailures: p.consecutiveFailures,
+    }));
+    const healthyRpcCount = providers.filter((p) => p.healthy).length;
+    const rpcStatus: "ok" | "degraded" | "unavailable" =
+      healthyRpcCount === 0
+        ? "unavailable"
+        : healthyRpcCount < providers.length
+          ? "degraded"
+          : "ok";
+
+    const smsConfigured = Boolean(process.env.SMS_PROVIDER_URL || process.env.TWILIO_ACCOUNT_SID);
+    const smsStatus: "ok" | "unconfigured" = smsConfigured ? "ok" : "unconfigured";
+
+    const incidents: Array<{
+      id: string;
+      title: string;
+      status: string;
+      updatedAt: string;
+      message: string;
+    }> = [];
+    const now = new Date().toISOString();
+    if (database === "unavailable") {
+      incidents.push({
+        id: "db-unavailable",
+        title: "Database connectivity issue",
+        status: "investigating",
+        updatedAt: now,
+        message: "API cannot reach the primary PostgreSQL database.",
+      });
+    }
+    if (rpcStatus === "unavailable") {
+      incidents.push({
+        id: "rpc-unavailable",
+        title: "Stellar RPC providers unreachable",
+        status: "investigating",
+        updatedAt: now,
+        message: "All configured Stellar RPC providers are currently unhealthy.",
+      });
+    }
+
+    // Liveness stays tied to the database alone: an RPC outage is reported in
+    // the payload but must not make orchestrators pull the API out of rotation.
     const ok = database === "ok";
-    return reply.code(ok ? 200 : 503).send({ ok, checks: { api: "ok", database } });
+    return reply.code(ok ? 200 : 503).send({
+      ok,
+      updatedAt: now,
+      checks: {
+        api: "ok",
+        database,
+        rpc: {
+          status: rpcStatus,
+          providers,
+        },
+        sms: {
+          status: smsStatus,
+        },
+      },
+      incidents,
+    });
   });
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
+
+  // Public impact statistics (issue #577), recomputed at most once a day
+  // (src/stats.ts). Method: docs/impact-stats.md.
+  const impactStats = createStatsCache(options.statsLoader ?? loadImpactStats);
+  app.get("/stats", async (_req, reply) => {
+    const stats = await impactStats();
+    return reply.header("cache-control", "public, max-age=3600").send(stats);
+  });
+
+  app.post<{
+    Body: { draftId?: string; buyerAddress?: string; phoneNumber?: string; ttlMs?: number };
+  }>("/invites", async (req, reply) => {
+    const { draftId, buyerAddress, phoneNumber, ttlMs } = req.body ?? {};
+    if (!draftId || !buyerAddress) {
+      return reply.code(400).send({ error: "draftId and buyerAddress are required" });
+    }
+    const result = await inviteStore.createInvite({ draftId, buyerAddress, phoneNumber, ttlMs });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{ Params: { token: string } }>("/invites/:token", async (req, reply) => {
+    try {
+      const invite = inviteStore.getInvite(req.params.token);
+      // Never echo the invitee's phone number back to whoever holds the link.
+      return reply.send({
+        token: invite.token,
+        draftId: invite.draftId,
+        buyerAddress: invite.buyerAddress,
+        expiresAt: invite.expiresAt,
+      });
+    } catch (err) {
+      if (err instanceof InviteError) {
+        const code = err.code === "NOT_FOUND" ? 404 : 410;
+        return reply.code(code).send({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { token: string }; Body: { cooperativeAddress?: string } }>(
+    "/invites/:token/accept",
+    async (req, reply) => {
+      const cooperativeAddress = req.body?.cooperativeAddress;
+      if (!cooperativeAddress) {
+        return reply.code(400).send({ error: "cooperativeAddress is required" });
+      }
+      try {
+        const result = inviteStore.acceptInvite(req.params.token, cooperativeAddress);
+        return reply.send(result);
+      } catch (err) {
+        if (err instanceof InviteError) {
+          const code = err.code === "NOT_FOUND" ? 404 : 410;
+          return reply.code(code).send({ error: err.message, code: err.code });
+        }
+        throw err;
+      }
+    },
+  );
 
   const LEGACY_UNVERSIONED_PREFIXES = [
     "/commitments",
@@ -581,6 +771,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // (ConfigurationError, deliberately a 500) and the network itself.
   // Per-route limit, far below the global one: every call spends real XLM
   // from the deployer, which also pays for every read simulation.
+  registerSponsor(app);
+  registerPayoutRoutes(app);
+  registerSdpWebhookRoutes(app);
   const deployRateLimit = {
     max: Number(process.env.DEPLOY_RATE_LIMIT_MAX ?? 5),
     timeWindow: Number(process.env.DEPLOY_RATE_LIMIT_WINDOW_MS ?? 10 * 60_000),
@@ -599,7 +792,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       const b = req.body;
 
       requireValidPublicKey(b.buyer, "buyer");
-      requireValidPublicKey(b.cooperative, "cooperative");
+      if (typeof b.cooperative !== "string" || !StrKey.isValidContract(b.cooperative)) requireValidPublicKey(b.cooperative, "cooperative");
       requireValidPublicKey(b.warehouseOperator, "warehouseOperator");
       requireValidContractId(b.token);
       // The transaction source account the unsigned XDR is built against
@@ -1173,7 +1366,13 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId/tx/resolve-dispute/propose", async (req) => {
     requireValidContractId(req.params.contractId);
-    const proposal = await findActiveProposal(req.params.contractId, "resolve_dispute");
+    // Also answers with a `resolve_dispute_split` proposal (staged by
+    // accepting a split offer in mediation, issue #582), so each app's
+    // existing dispute section can sign and finalize either kind; the
+    // proposal's `method` says which it is.
+    const proposal =
+      (await findActiveProposal(req.params.contractId, "resolve_dispute")) ??
+      (await findActiveProposal(req.params.contractId, "resolve_dispute_split"));
     return { proposal: proposal ? serializeProposal(proposal) : null };
   });
 
@@ -1337,6 +1536,14 @@ export async function buildServer(options: BuildServerOptions = {}) {
    * twice (or from two tabs) at once. Terminal rows are answered from
    * Postgres without touching the chain again.
    */
+  // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
+  await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+
+  // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
+  await app.register(evidenceRoutes, {});
+  // Arbiter console (issue #580): docs/arbiter-console.md.
+  await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
+
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);
     const hash = req.params.hash.toLowerCase();
@@ -1450,6 +1657,105 @@ export async function buildServer(options: BuildServerOptions = {}) {
   app.get<{ Params: { address: string } }>("/kyb/buyers/:address", async (req) => {
     requireValidPublicKey(req.params.address, "address");
     return getBuyerVerification(kyb, req.params.address);
+  });
+
+  app.get<{ Params: { address: string } }>("/kyb/buyers/:address/notifications", async (req) => {
+    requireValidPublicKey(req.params.address, "address");
+    return getBuyerKybNotifications(req.params.address);
+  });
+
+  app.post<{ Params: { anchorDomain: string }; Body: Record<string, unknown> }>(
+    "/kyb/webhook/:anchorDomain",
+    async (req) => handleSep12Webhook(kyb, req.params.anchorDomain, req.body ?? {}),
+  );
+
+  app.post("/kyb/recheck", async () => checkVerifiedBuyersKybStatus(kyb, kybDeps));
+
+  // ---- Withholding tax report for buyers (#618) ----
+  app.post<{ Body: RecordWithholdingInput }>("/reports/withholding-tax/payments", async (req, reply) => {
+    const entry = await recordWithholdingPayment(req.body);
+    return reply.code(201).send(entry);
+  });
+
+  app.get<{
+    Params: { buyerAddress: string };
+    Querystring: { from?: string; to?: string; format?: string };
+  }>("/reports/withholding-tax/:buyerAddress", async (req, reply) => {
+    const report = await generateWithholdingReport({
+      buyerAddress: req.params.buyerAddress,
+      from: req.query.from ?? null,
+      to: req.query.to ?? null,
+    });
+    if (req.query.format === "csv") {
+      return reply
+        .header("Content-Type", "text/csv; charset=utf-8")
+        .header("Content-Disposition", 'attachment; filename="withholding-tax-report.csv"')
+        .send(formatWithholdingReportCsv(report));
+    }
+    return report;
+  });
+
+  // ---- Warehouse capacity calendar and booking (#619) ----
+  app.put<{
+    Params: { warehouseId: string };
+    Body: { day: string; capacityKg: number };
+  }>("/warehouses/:warehouseId/capacity", async (req) => {
+    return setWarehouseCapacity({
+      warehouseId: req.params.warehouseId,
+      day: req.body.day,
+      capacityKg: req.body.capacityKg,
+    });
+  });
+
+  app.post<{
+    Params: { warehouseId: string };
+    Body: { day: string; slotTime: string; cooperativeAddress: string; contractId: string; quantityKg: number };
+  }>("/warehouses/:warehouseId/bookings", async (req, reply) => {
+    const result = await bookDeliverySlot({
+      warehouseId: req.params.warehouseId,
+      ...req.body,
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{
+    Params: { warehouseId: string };
+    Querystring: { from: string; to: string };
+  }>("/warehouses/:warehouseId/calendar", async (req) => {
+    return getWarehouseCalendar({
+      warehouseId: req.params.warehouseId,
+      from: req.query.from,
+      to: req.query.to,
+    });
+  });
+
+  // ---- Lot storage quality loss and re-grading (#620) ----
+  app.post<{
+    Params: { lotId: string };
+    Body: {
+      contractId: string;
+      previousGrade: string;
+      newGrade: string;
+      reason: string;
+      evidenceUrl: string;
+      assessedBy: string;
+      buyerAddress: string;
+      cooperativeAddress: string;
+    };
+  }>("/lots/:lotId/regrade", async (req, reply) => {
+    const result = await regradeLot({
+      lotId: req.params.lotId,
+      ...req.body,
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{ Params: { lotId: string } }>("/lots/:lotId/regrades", async (req) => {
+    return getLotRegradeHistory(req.params.lotId);
+  });
+
+  app.get<{ Params: { address: string } }>("/parties/:address/regrade-notifications", async (req) => {
+    return getRegradeNotifications(req.params.address);
   });
 
   app.get<{ Params: { address: string } }>("/parties/:address/standing", async (req) => {
