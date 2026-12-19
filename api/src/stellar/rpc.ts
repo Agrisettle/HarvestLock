@@ -1,5 +1,7 @@
 import { rpc, Networks } from "@stellar/stellar-sdk";
 import { ConfigurationError } from "../errors.js";
+import { trace } from "@opentelemetry/api";
+import { hostOf, spanEvent, withSpan } from "../telemetry.js";
 
 export interface ProviderMetrics {
   url: string;
@@ -129,10 +131,13 @@ export class RpcProviderPool {
       try {
         const result = await fn(provider.server);
         this.recordSuccess(provider.url, Date.now() - start);
+        trace.getActiveSpan()?.setAttribute("server.address", hostOf(provider.url));
         return result;
       } catch (err) {
         lastError = err;
         this.recordFailure(provider.url, err);
+        // Failover is visible on the trace: which provider failed, and why.
+        spanEvent("rpc.provider_failed", { "server.address": hostOf(provider.url), "error.message": String((err as Error)?.message ?? err) });
       }
     }
     throw lastError;
@@ -146,6 +151,7 @@ export class RpcProviderPool {
   async executeSubmit<T>(fn: (server: rpc.Server) => Promise<T>): Promise<T> {
     const provider = this.selectProvider();
     const start = Date.now();
+    trace.getActiveSpan()?.setAttribute("server.address", hostOf(provider.url));
     try {
       const result = await fn(provider.server);
       this.recordSuccess(provider.url, Date.now() - start);
@@ -200,23 +206,23 @@ export class RpcProviderPool {
       get(target, prop, receiver) {
         if (typeof prop === "string" && READ_METHODS.has(prop)) {
           return (...args: unknown[]) =>
-            pool.executeRead((srv) => {
+            withSpan(`stellar.rpc ${prop}`, { "rpc.system": "jsonrpc", "rpc.method": prop }, () => pool.executeRead((srv) => {
               const method = (srv as unknown as Record<string, ((...a: unknown[]) => Promise<unknown>) | undefined>)[prop];
               if (typeof method !== "function") {
                 throw new Error(`RPC method ${prop} is not a function`);
               }
               return method.apply(srv, args);
-            });
+            }));
         }
         if (typeof prop === "string" && SUBMIT_METHODS.has(prop)) {
           return (...args: unknown[]) =>
-            pool.executeSubmit((srv) => {
+            withSpan(`stellar.rpc ${prop}`, { "rpc.system": "jsonrpc", "rpc.method": prop }, () => pool.executeSubmit((srv) => {
               const method = (srv as unknown as Record<string, ((...a: unknown[]) => Promise<unknown>) | undefined>)[prop];
               if (typeof method !== "function") {
                 throw new Error(`RPC method ${prop} is not a function`);
               }
               return method.apply(srv, args);
-            });
+            }));
         }
         const value = Reflect.get(target, prop, receiver);
         return typeof value === "function" ? value.bind(target) : value;

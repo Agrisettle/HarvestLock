@@ -94,6 +94,7 @@ import {
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
+import { currentTraceIds } from "./telemetry.js";
 
 /**
  * Every route below takes a contract ID at some point. Before this
@@ -461,7 +462,16 @@ async function loadImpactStats(): Promise<ImpactStats> {
 }
 
 export async function buildServer(options: BuildServerOptions = {}) {
-  const app = Fastify({ logger: true });
+  // Every log line carries the active trace and span ids when tracing is on
+  // (issue #587, docs/tracing.md), so a log line leads straight to its trace.
+  const app = Fastify({
+    logger: {
+      mixin() {
+        const ids = currentTraceIds();
+        return ids ? { trace_id: ids.traceId, span_id: ids.spanId } : {};
+      },
+    },
+  });
 
   // Resolved once at boot so a misconfigured gateway (SMS_PROVIDER=termii
   // without its key, an unknown SMS_LOCALE) fails the process at startup,
@@ -512,6 +522,21 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // value back in its error message, and this project's own testing of
   // a pg connection failure showed an empty `.message`, not connection
   // detail -- see api/HANDOFF.md.
+  // The trace id on every response, and in every error body below, so a
+  // user's report of a failed request can be found in the tracing backend.
+  app.addHook("onSend", async (_req, reply, payload) => {
+    const ids = currentTraceIds();
+    if (ids) reply.header("x-trace-id", ids.traceId);
+    return payload;
+  });
+
+  // Error bodies gain `traceId` only when tracing is on, so the envelope
+  // is unchanged otherwise.
+  const withTrace = <T extends object>(body: T): T & { traceId?: string } => {
+    const ids = currentTraceIds();
+    return ids ? { ...body, traceId: ids.traceId } : body;
+  };
+
   app.setErrorHandler((err, req, reply) => {
     // {statusCode, error, message} -- Fastify's own default shape, matched
     // exactly (not `{ error: message }`, a real mistake caught by every
@@ -519,27 +544,29 @@ export async function buildServer(options: BuildServerOptions = {}) {
     // for a thrown HttpError -- this handler replaces Fastify's default,
     // it isn't free to invent a different one).
     if (err instanceof ContractError) {
-      return reply.code(err.statusCode).send({
-        statusCode: err.statusCode,
-        error: STATUS_CODES[err.statusCode],
-        message: err.message,
-        contractError: err.contractError,
-      });
+      return reply.code(err.statusCode).send(
+        withTrace({
+          statusCode: err.statusCode,
+          error: STATUS_CODES[err.statusCode],
+          message: err.message,
+          contractError: err.contractError,
+        }),
+      );
     }
     if (err instanceof HttpError) {
-      return reply.code(err.statusCode).send({ statusCode: err.statusCode, error: STATUS_CODES[err.statusCode], message: err.message });
+      return reply.code(err.statusCode).send(withTrace({ statusCode: err.statusCode, error: STATUS_CODES[err.statusCode], message: err.message }));
     }
     if (err instanceof ConfigurationError) {
       req.log.error(err, "configuration error");
       return reply
         .code(500)
-        .send({ statusCode: 500, error: STATUS_CODES[500], message: "server is misconfigured — check the deployment logs" });
+        .send(withTrace({ statusCode: 500, error: STATUS_CODES[500], message: "server is misconfigured — check the deployment logs" }));
     }
     req.log.error(err);
     const message = err instanceof Error ? err.message : String(err);
     const statusCode =
       err instanceof Error && "statusCode" in err && typeof err.statusCode === "number" ? err.statusCode : 500;
-    return reply.code(statusCode).send({ statusCode, error: STATUS_CODES[statusCode], message });
+    return reply.code(statusCode).send(withTrace({ statusCode, error: STATUS_CODES[statusCode], message }));
   });
 
   // Fastify leaves `req.body` undefined for a request that declares no

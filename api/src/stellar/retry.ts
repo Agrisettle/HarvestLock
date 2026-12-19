@@ -1,3 +1,5 @@
+import { spanEvent } from "../telemetry.js";
+
 /**
  * Retries a flaky async operation with exponential backoff. Exists because
  * of two real, observed Soroban RPC failures in this project, not
@@ -23,6 +25,7 @@ export async function withRetry<T>(
       lastError = err;
       if (attempt === attempts) break;
       const delay = baseDelayMs * 2 ** (attempt - 1);
+      spanEvent("retry", { "retry.attempt": attempt, "retry.delay_ms": delay, "error.message": String((err as Error)?.message ?? err) });
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
