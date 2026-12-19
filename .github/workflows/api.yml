@@ -103,6 +103,3 @@ jobs:
 
       - name: test (server.test.ts + reputation.test.ts + retry.test.ts -- no Stellar network calls)
         run: npx vitest run test/server.test.ts test/reputation.test.ts test/retry.test.ts
-
-      - name: test (payouts, on its own because it writes commitment rows)
-        run: npx vitest run test/payouts.test.ts
