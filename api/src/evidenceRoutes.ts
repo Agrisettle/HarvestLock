@@ -4,7 +4,6 @@ import { getArbiters, getCommitment, type Commitment } from "./stellar/client.js
 import {
   evidenceSignatureUsed,
   getEvidence,
-  getEvidenceFile,
   insertEvidence,
   listEvidence,
   timelineSources,
@@ -23,6 +22,8 @@ import {
   readSessionMessage,
   sha256Hex,
 } from "./evidence.js";
+import { assertSafeUpload, stripExif } from "./media.js";
+import { createObjectStore, signDownloadToken, verifyDownloadToken, type ObjectStore } from "./objectStore.js";
 
 class ConflictError extends HttpError {
   constructor(message: string) {
@@ -65,6 +66,7 @@ export function serializeEvidence(e: EvidenceRow) {
     supersededBy: e.superseded_by,
     signedMessage: e.signed_message,
     signature: e.signature,
+    exifStripped: e.exif_stripped === true,
     createdAt: iso(e.created_at),
   };
 }
@@ -146,11 +148,19 @@ export function buildTimeline(src: TimelineSourceRows, evidence: EvidenceRow[]):
 export interface EvidenceRouteOptions {
   /** Seconds since epoch; tests pin it. */
   nowSecs?: () => number;
+  /** Content-addressed storage backend; defaults to S3 env config or Postgres. */
+  objectStore?: ObjectStore;
+  /** Signs expiring download URLs. */
+  downloadSecret?: string;
 }
 
 /** Dispute evidence and the shared timeline (issue #579). Flow: docs/dispute-evidence.md. */
 export async function evidenceRoutes(app: FastifyInstance, opts: EvidenceRouteOptions) {
   const nowSecs = opts.nowSecs ?? (() => Math.floor(Date.now() / 1000));
+  const objectStore = opts.objectStore ?? createObjectStore();
+  const downloadSecret =
+    opts.downloadSecret ?? process.env.EVIDENCE_SIGNING_SECRET ?? process.env.OPERATOR_API_KEY ?? "harvestlock-evidence-download";
+  const downloadUrlTtlSecs = 300;
 
   /**
    * Who is reading: the operator (x-operator-key), or a party or arbiter
@@ -201,13 +211,33 @@ export async function evidenceRoutes(app: FastifyInstance, opts: EvidenceRouteOp
       requireContractId(contractId);
       if (!UUID.test(evidenceId)) throw new BadRequestError(`evidenceId must be a UUID, got ${evidenceId}`);
       const commitment = await getCommitment(contractId);
-      await viewer(req, contractId, commitment);
+      // A signed, expiring query token counts as the read session opened
+      // when the URL was issued. Session headers still work for the API's
+      // own clients.
+      const query = req.query as { expires?: string; signature?: string };
+      if (query.expires !== undefined || query.signature !== undefined) {
+        const expires = Number(query.expires);
+        if (!Number.isInteger(expires) || !query.signature) {
+          throw new ForbiddenError("download URL is missing a valid signature or expiry");
+        }
+        if (expires <= nowSecs()) throw new ForbiddenError("download URL has expired");
+        if (!verifyDownloadToken(downloadSecret, contractId, evidenceId, expires, query.signature)) {
+          throw new ForbiddenError("download URL signature is invalid");
+        }
+      } else {
+        await viewer(req, contractId, commitment);
+      }
       const entry = await getEvidence(evidenceId);
       if (!entry || entry.contract_id !== contractId || entry.kind !== "file" || !entry.file_sha256) {
         throw new NotFoundError(`no file evidence ${evidenceId} on this commitment`);
       }
-      const bytes = await getEvidenceFile(entry.file_sha256);
+      const bytes = await objectStore.get(entry.file_sha256);
       if (!bytes) throw new NotFoundError(`file for evidence ${evidenceId} is missing`);
+      // Integrity check on every download: tampering with the stored object
+      // is caught against the hash recorded with the evidence entry (#535).
+      if (sha256Hex(bytes) !== entry.file_sha256) {
+        throw new HttpError(409, `integrity check failed: stored file does not match recorded SHA-256 ${entry.file_sha256}`);
+      }
       // Always a download, never rendered in the API's origin: an uploaded
       // HTML or SVG file must not run as a page here.
       return reply
@@ -218,6 +248,31 @@ export async function evidenceRoutes(app: FastifyInstance, opts: EvidenceRouteOp
         .header("x-content-sha256", entry.file_sha256)
         .header("cache-control", "private, no-store")
         .send(bytes);
+    },
+  );
+
+  // Issues a short-lived, signed download URL after the same party/arbiter
+  // access check as the timeline. The returned URL works without headers
+  // until it expires.
+  app.post<{ Params: { contractId: string; evidenceId: string } }>(
+    "/commitments/:contractId/evidence/:evidenceId/download-url",
+    async (req) => {
+      const { contractId, evidenceId } = req.params;
+      requireContractId(contractId);
+      if (!UUID.test(evidenceId)) throw new BadRequestError(`evidenceId must be a UUID, got ${evidenceId}`);
+      const commitment = await getCommitment(contractId);
+      await viewer(req, contractId, commitment);
+      const entry = await getEvidence(evidenceId);
+      if (!entry || entry.contract_id !== contractId || entry.kind !== "file" || !entry.file_sha256) {
+        throw new NotFoundError(`no file evidence ${evidenceId} on this commitment`);
+      }
+      const expiresAt = nowSecs() + downloadUrlTtlSecs;
+      const signature = signDownloadToken(downloadSecret, contractId, evidenceId, expiresAt);
+      const path = `/commitments/${contractId}/evidence/${evidenceId}/file?expires=${expiresAt}&signature=${signature}`;
+      const host = req.headers.host ?? "localhost:3000";
+      const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] ?? req.protocol ?? "http";
+      const base = process.env.PUBLIC_API_URL?.replace(/\/+$/, "") ?? `${proto}://${host}`;
+      return { url: `${base}${path}`, path, expiresAt };
     },
   );
 
@@ -245,6 +300,16 @@ export async function evidenceRoutes(app: FastifyInstance, opts: EvidenceRouteOp
       const signature = body.signature;
       if (typeof signature !== "string" || signature === "") throw new BadRequestError("signature is required");
 
+      let storedBytes: Buffer | null = null;
+      let storedHash: string | null = null;
+      let exifStripped = false;
+      if (content.kind === "file") {
+        assertSafeUpload(content.bytes, content.mediaType);
+        const processed = stripExif(content.bytes, content.mediaType, body.retainExif === true);
+        storedBytes = processed.bytes;
+        storedHash = sha256Hex(storedBytes);
+        exifStripped = processed.stripped;
+      }
       const hash = contentSha256(content);
       const signedMessage = evidenceMessage(contractId, issuedAt, { kind: content.kind, contentSha256: hash, supersedes });
       if (!verifySignedMessage(submitter, signedMessage, signature)) {
@@ -266,6 +331,10 @@ export async function evidenceRoutes(app: FastifyInstance, opts: EvidenceRouteOp
         if (old.superseded_by) throw new ConflictError(`evidence ${supersedes} is already superseded by ${old.superseded_by}`);
       }
 
+      if (content.kind === "file" && storedBytes && storedHash) {
+        await objectStore.put(storedHash, storedBytes, content.mediaType);
+      }
+
       const result = await insertEvidence({
         contractId,
         disputeDeadline: commitment.dispute_deadline.toString(),
@@ -277,13 +346,15 @@ export async function evidenceRoutes(app: FastifyInstance, opts: EvidenceRouteOp
         readingValue: content.kind === "reading" ? content.value : null,
         readingUnit: content.kind === "reading" ? content.unit : null,
         file:
-          content.kind === "file"
-            ? { sha256: sha256Hex(content.bytes), name: content.fileName, mediaType: content.mediaType, bytes: content.bytes }
+          content.kind === "file" && storedBytes && storedHash
+            ? { sha256: storedHash, name: content.fileName, mediaType: content.mediaType, bytes: storedBytes }
             : null,
         contentSha256: hash,
         supersedes,
         signedMessage,
         signature,
+        exifStripped,
+        persistFileBytes: !objectStore.external,
       });
       if (!result.ok) {
         throw new ConflictError(

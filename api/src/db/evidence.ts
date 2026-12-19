@@ -21,11 +21,12 @@ export interface EvidenceRow {
   superseded_by: string | null;
   signed_message: string;
   signature: string;
+  exif_stripped: boolean;
   created_at: Date;
 }
 
 const SELECT = `
-  SELECT e.*, f.size_bytes AS file_size_bytes, n.id AS superseded_by
+  SELECT e.*, COALESCE(e.file_size_bytes, f.size_bytes) AS file_size_bytes, n.id AS superseded_by
   FROM dispute_evidence e
   LEFT JOIN evidence_files f ON f.sha256 = e.file_sha256
   LEFT JOIN dispute_evidence n ON n.supersedes_id = e.id`;
@@ -72,11 +73,13 @@ export async function insertEvidence(e: {
   supersedes: string | null;
   signedMessage: string;
   signature: string;
+  exifStripped?: boolean;
+  persistFileBytes?: boolean;
 }): Promise<InsertResult> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    if (e.file) {
+    if (e.file && e.persistFileBytes !== false) {
       await client.query(
         `INSERT INTO evidence_files (sha256, content, size_bytes) VALUES ($1, $2, $3) ON CONFLICT (sha256) DO NOTHING`,
         [e.file.sha256, e.file.bytes, e.file.bytes.length],
@@ -86,8 +89,8 @@ export async function insertEvidence(e: {
       `INSERT INTO dispute_evidence
          (contract_id, dispute_deadline, submitter_address, submitter_role, kind, note,
           reading_label, reading_value, reading_unit, file_sha256, file_name, media_type,
-          content_sha256, supersedes_id, signed_message, signature)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          content_sha256, supersedes_id, signed_message, signature, exif_stripped, file_size_bytes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
        RETURNING id`,
       [
         e.contractId,
@@ -106,6 +109,8 @@ export async function insertEvidence(e: {
         e.supersedes,
         e.signedMessage,
         e.signature,
+        e.exifStripped === true,
+        e.file?.bytes.length ?? null,
       ],
     );
     await client.query("COMMIT");

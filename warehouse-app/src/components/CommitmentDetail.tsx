@@ -1,4 +1,4 @@
-import type { CommitmentDetail as CommitmentDetailType } from "../api";
+import type { CommitmentDetail as CommitmentDetailType, Lot } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import { AddressChip } from "./AddressChip";
 import { ConfirmDeliveryForm } from "./ConfirmDeliveryForm";
@@ -58,15 +58,17 @@ export function CommitmentDetail({
   actionInFlight,
   actionError,
   onDisputeChanged,
+  lots,
 }: {
   commitment: CommitmentDetailType;
   contractId: string;
   walletAddress: string | null;
   onMarkCheckpoint: () => void;
-  onConfirmDelivery: (deliveredQuantity: number, gradeIndex: number) => void;
+  onConfirmDelivery: (deliveredQuantity: number, gradeIndex: number, lotId?: string) => void;
   actionInFlight: boolean;
   actionError: string | null;
   onDisputeChanged: () => void;
+  lots?: Lot[];
 }) {
   const action = nextAction(commitment);
 
@@ -112,6 +114,7 @@ export function CommitmentDetail({
           onSubmit={onConfirmDelivery}
           submitting={actionInFlight}
           submitError={actionError}
+          lots={lots}
         />
       )}
 

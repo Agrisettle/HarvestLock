@@ -230,8 +230,25 @@ describe("App", () => {
     };
     const readySummary: CommitmentSummary = { ...summary, status: "ReadyForDelivery" };
 
+    const readyLot = {
+      id: "LOT-READY",
+      lotId: "LOT-READY",
+      crop: "Maize",
+      gradeIndex: 1,
+      weightKg: 900,
+      moisturePct: 13.5,
+      bagCount: 18,
+      bagWeightsKg: [],
+      warehouseAddress: null,
+      contractId: readySummary.contract_id,
+      boundContractId: null,
+      photoHashes: [],
+      photos: [],
+      createdAt: "2026-12-19T00:00:00.000Z",
+    };
     fetchMock.mockResolvedValueOnce(jsonResponse([readySummary])); // initial list
     fetchMock.mockResolvedValueOnce(jsonResponse(readyDetail)); // click row -> detail
+    fetchMock.mockResolvedValueOnce(jsonResponse([readyLot])); // listLots for confirm-delivery
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_DELIVERY_XDR" })); // buildConfirmDeliveryTx
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "def" })); // submitTx
     fetchMock.mockResolvedValueOnce(jsonResponse(deliveredDetail)); // post-confirm refresh
@@ -244,9 +261,9 @@ describe("App", () => {
 
     await user.click(await screen.findByRole("button", { name: "Connect wallet" }));
     await user.click(await screen.findByTitle(readySummary.contract_id));
-    await user.clear(screen.getByLabelText("Delivered quantity"));
-    await user.type(screen.getByLabelText("Delivered quantity"), "900");
-    await user.selectOptions(screen.getByLabelText("Grade"), "1");
+    expect(await screen.findByLabelText("Intake lot")).toHaveValue("LOT-READY");
+    expect(screen.getByLabelText("Delivered quantity")).toHaveValue(900);
+    expect(screen.getByLabelText("Grade")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Confirm delivery" }));
 
     await waitFor(() => expect(screen.getByText("Delivered")).toBeInTheDocument());
@@ -256,6 +273,7 @@ describe("App", () => {
     expect(confirmCall).toBeDefined();
     expect(String(confirmCall?.[1]?.body)).toContain('"deliveredQuantity":900');
     expect(String(confirmCall?.[1]?.body)).toContain('"gradeIndex":1');
+    expect(String(confirmCall?.[1]?.body)).toContain('"lotId":"LOT-READY"');
   });
 
   it("prints the confirmed delivery summary", async () => {

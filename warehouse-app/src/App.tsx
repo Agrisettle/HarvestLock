@@ -1,22 +1,40 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   getCommitment,
+  getLot,
   listCommitments,
+  listLots,
   buildTx,
   buildConfirmDeliveryTx,
   submitTx,
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
+  type Lot,
 } from "./api";
 import { connectWallet, signTransactionXdr } from "./wallet";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
+import { IntakePanel } from "./components/IntakePanel";
+import { LotTicketPanel } from "./components/LotTicketPanel";
+import { ScannerPage } from "./components/ScannerPage";
+import { parseLotIdFromScan } from "./scanner";
+
+type View = "commitments" | "intake" | "scan" | "lot";
+
+function viewFromHash(hash: string): { view: View; lotId: string | null } {
+  const lotId = parseLotIdFromScan(hash);
+  if (lotId) return { view: "lot", lotId };
+  if (/^#\/?scan\b/i.test(hash)) return { view: "scan", lotId: null };
+  if (/^#\/?intake\b/i.test(hash)) return { view: "intake", lotId: null };
+  return { view: "commitments", lotId: null };
+}
 
 export default function App() {
+  const [route, setRoute] = useState(() => viewFromHash(typeof window !== "undefined" ? window.location.hash : ""));
   const [commitments, setCommitments] = useState<CommitmentSummary[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(true);
-  const [page, setPage] = useState(1);
+  const [page] = useState(1);
   const [hasMore, setHasMore] = useState(true);
 
   const [lookupInput, setLookupInput] = useState("");
@@ -24,14 +42,35 @@ export default function App() {
   const [detail, setDetail] = useState<CommitmentDetailType | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [lots, setLots] = useState<Lot[] | undefined>(undefined);
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const [scannedLot, setScannedLot] = useState<Lot | null>(null);
+  const [scannedLotError, setScannedLotError] = useState<string | null>(null);
+  const [scannedLotLoading, setScannedLotLoading] = useState(false);
+
+  useEffect(() => {
+    const onHashChange = () => setRoute(viewFromHash(window.location.hash));
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (route.view !== "lot" || !route.lotId) return;
+    setScannedLotLoading(true);
+    setScannedLotError(null);
+    setScannedLot(null);
+    getLot(route.lotId)
+      .then(setScannedLot)
+      .catch((err: unknown) => setScannedLotError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setScannedLotLoading(false));
+  }, [route.view, route.lotId]);
+
   const refreshList = useCallback(() => {
-    setPage(1);
     setCommitments([]);
     setHasMore(true);
     setListLoading(true);
@@ -43,7 +82,7 @@ export default function App() {
       })
       .catch((err: unknown) => setListError(err instanceof Error ? err.message : String(err)))
       .finally(() => setListLoading(false));
-  }, []);
+  }, [page]);
 
   useEffect(() => {
     refreshList();
@@ -54,6 +93,7 @@ export default function App() {
     setDetailLoading(true);
     setDetailError(null);
     setActionError(null);
+    setLots(undefined);
     getCommitment(contractId)
       .then(setDetail)
       .catch((err: unknown) => {
@@ -62,6 +102,25 @@ export default function App() {
       })
       .finally(() => setDetailLoading(false));
   }, []);
+
+  // #534: ready-for-delivery commitments load recorded intake lots so the
+  // operator picks one instead of typing a free quantity and grade.
+  useEffect(() => {
+    if (!selectedId || !detail || detail.status !== "ReadyForDelivery" || !detail.remainder_funded) {
+      return;
+    }
+    let cancelled = false;
+    listLots({ contractId: selectedId, unbound: true })
+      .then((result) => {
+        if (!cancelled) setLots(Array.isArray(result) ? result : []);
+      })
+      .catch(() => {
+        if (!cancelled) setLots([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, detail]);
 
   const handleConnectWallet = useCallback(() => {
     setWalletError(null);
@@ -89,11 +148,11 @@ export default function App() {
   }, [selectedId, walletAddress]);
 
   const handleConfirmDelivery = useCallback(
-    (deliveredQuantity: number, gradeIndex: number) => {
+    (deliveredQuantity: number, gradeIndex: number, lotId?: string) => {
       if (!selectedId || !walletAddress) return;
       setActionError(null);
       setActionInFlight(true);
-      buildConfirmDeliveryTx(selectedId, deliveredQuantity, gradeIndex, walletAddress)
+      buildConfirmDeliveryTx(selectedId, deliveredQuantity, gradeIndex, walletAddress, lotId)
         .then(({ xdr }) => signTransactionXdr(xdr, walletAddress))
         .then((signedXdr) => submitTx(signedXdr, selectedId))
         .then(() => getCommitment(selectedId))
@@ -103,6 +162,16 @@ export default function App() {
     },
     [selectedId, walletAddress],
   );
+
+  const openLot = useCallback((lotId: string) => {
+    window.location.hash = `#/lot/${encodeURIComponent(lotId)}`;
+    setRoute({ view: "lot", lotId });
+  }, []);
+
+  const navigate = useCallback((view: View) => {
+    window.location.hash = view === "commitments" ? "" : `#/${view}`;
+    setRoute({ view, lotId: null });
+  }, []);
 
   return (
     <>
@@ -124,73 +193,103 @@ export default function App() {
           )}
         </div>
       </header>
+      <nav className="app-nav" aria-label="Warehouse sections" style={{ display: "flex", gap: "8px", padding: "0 16px 12px" }}>
+        <button type="button" onClick={() => navigate("commitments")} aria-current={route.view === "commitments" ? "page" : undefined}>
+          Commitments
+        </button>
+        <button type="button" onClick={() => navigate("intake")} aria-current={route.view === "intake" ? "page" : undefined}>
+          Offline intake
+        </button>
+        <button type="button" onClick={() => navigate("scan")} aria-current={route.view === "scan" ? "page" : undefined}>
+          Scan ticket
+        </button>
+      </nav>
 
       <main id="main-content" tabIndex={-1}>
-        {walletError && <div className="error-banner" role="alert">{walletError}</div>}
+        {route.view === "intake" && <IntakePanel />}
 
-        <form
-          className="lookup"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (lookupInput.trim()) loadDetail(lookupInput.trim());
-          }}
-        >
-          <label htmlFor="contract-lookup" className="sr-only">
-            Contract ID
-          </label>
-          <input
-            id="contract-lookup"
-            value={lookupInput}
-            onChange={(e) => setLookupInput(e.target.value)}
-            placeholder="Contract ID (C...)"
-            spellCheck={false}
-          />
-          <button type="submit" disabled={!lookupInput.trim()}>
-            Look up
-          </button>
-        </form>
+        {route.view === "scan" && <ScannerPage onOpenLot={openLot} />}
 
-        {selectedId && (
+        {route.view === "lot" && (
           <section>
-            {detailLoading && <div className="loading-state" role="status" aria-live="polite">Reading {selectedId} from chain…</div>}
-            {detailError && <div className="error-banner" role="alert">{detailError}</div>}
-            {detail && !detailLoading && (
-              <CommitmentDetail
-                commitment={detail}
-                contractId={selectedId}
-                walletAddress={walletAddress}
-                onMarkCheckpoint={handleMarkCheckpoint}
-                onConfirmDelivery={handleConfirmDelivery}
-                actionInFlight={actionInFlight}
-                actionError={actionError}
-                onDisputeChanged={() => loadDetail(selectedId)}
-              />
+            {scannedLotLoading && <div className="loading-state" role="status" aria-live="polite">Reading lot…</div>}
+            {scannedLotError && <div className="error-banner" role="alert">{scannedLotError}</div>}
+            {scannedLot && !scannedLotLoading && (
+              <LotTicketPanel lot={scannedLot} onBack={() => navigate("commitments")} />
             )}
           </section>
         )}
 
-        <section>
-          <div className="detail-header">
-            <h2 style={{ margin: 0, fontFamily: "var(--display)", fontWeight: 600, fontSize: "1.1rem" }}>
-              Commitments to attest
-            </h2>
-            <button className="refresh-button" onClick={refreshList} disabled={listLoading}>
-              {listLoading ? "Refreshing…" : "Refresh"}
-            </button>
-          </div>
-          {listLoading && <div className="loading-state" role="status" aria-live="polite">Loading commitments…</div>}
-          {listError && <div className="error-banner" role="alert">{listError}</div>}
-          {!listLoading && !listError && (
-            <CommitmentList commitments={commitments} onSelect={loadDetail} />
-          )}
-        {hasMore && (
-          <div className="load-more-container" style={{ marginTop: 16, textAlign: "center" }}>
-            <button className="load-more-button" onClick={refreshList} disabled={listLoading}>
-              {listLoading ? "Loading…" : "Load More"}
-            </button>
-          </div>
+        {route.view === "commitments" && (
+          <>
+            {walletError && <div className="error-banner" role="alert">{walletError}</div>}
+
+            <form
+              className="lookup"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (lookupInput.trim()) loadDetail(lookupInput.trim());
+              }}
+            >
+              <label htmlFor="contract-lookup" className="sr-only">
+                Contract ID
+              </label>
+              <input
+                id="contract-lookup"
+                value={lookupInput}
+                onChange={(e) => setLookupInput(e.target.value)}
+                placeholder="Contract ID (C...)"
+                spellCheck={false}
+              />
+              <button type="submit" disabled={!lookupInput.trim()}>
+                Look up
+              </button>
+            </form>
+
+            {selectedId && (
+              <section>
+                {detailLoading && <div className="loading-state" role="status" aria-live="polite">Reading {selectedId} from chain…</div>}
+                {detailError && <div className="error-banner" role="alert">{detailError}</div>}
+                {detail && !detailLoading && (
+                  <CommitmentDetail
+                    commitment={detail}
+                    contractId={selectedId}
+                    walletAddress={walletAddress}
+                    onMarkCheckpoint={handleMarkCheckpoint}
+                    onConfirmDelivery={handleConfirmDelivery}
+                    actionInFlight={actionInFlight}
+                    actionError={actionError}
+                    onDisputeChanged={() => loadDetail(selectedId)}
+                    lots={lots}
+                  />
+                )}
+              </section>
+            )}
+
+            <section>
+              <div className="detail-header">
+                <h2 style={{ margin: 0, fontFamily: "var(--display)", fontWeight: 600, fontSize: "1.1rem" }}>
+                  Commitments to attest
+                </h2>
+                <button className="refresh-button" onClick={refreshList} disabled={listLoading}>
+                  {listLoading ? "Refreshing…" : "Refresh"}
+                </button>
+              </div>
+              {listLoading && <div className="loading-state" role="status" aria-live="polite">Loading commitments…</div>}
+              {listError && <div className="error-banner" role="alert">{listError}</div>}
+              {!listLoading && !listError && (
+                <CommitmentList commitments={commitments} onSelect={loadDetail} />
+              )}
+              {hasMore && (
+                <div className="load-more-container" style={{ marginTop: 16, textAlign: "center" }}>
+                  <button className="load-more-button" onClick={refreshList} disabled={listLoading}>
+                    {listLoading ? "Loading…" : "Load More"}
+                  </button>
+                </div>
+              )}
+            </section>
+          </>
         )}
-        </section>
       </main>
       {import.meta.env.VITE_BUILD_SHA && (
         <footer className="build-info">build {import.meta.env.VITE_BUILD_SHA}</footer>
