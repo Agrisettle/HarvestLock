@@ -197,3 +197,9 @@ with `await expectNoA11yViolations(container);` for each state that
 matters (empty, error, pending, ready). `color-contrast` is disabled
 because jsdom can't compute it; contrast stays a manual and Lighthouse
 check (#145, #152).
+
+## Member payout board
+
+Shown on a commitment to its connected cooperative wallet. Loading asks Freighter
+to sign one message (no transaction); the API accepts it for 10 minutes. The last
+sync, with numbers already masked, is kept in `localStorage` for offline reading.

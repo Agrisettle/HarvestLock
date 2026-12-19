@@ -324,3 +324,9 @@ pointing at deployment 4 (the pre-two-phase-funding WASM), which made
 every new test fail with `MismatchingParameterLen` until updated to
 deployment 5's hash.
 Before that: `reassign_buyer` (buyer-position assignability) added: its own route, three-party signing verified live via `submitMultiPartyCall` (now extended to support method args). Address-field validation added to `initialize`/`reassign-buyer` (G-addresses), matching the earlier contract-ID fix. Earlier still: core lifecycle (deploy/initialize/lock/claim/reclaim/checkpoint/confirm/settle) built and testnet-verified at both the SDK-wrapper and HTTP layers; `cancel` added and verified live with two genuinely different signers (see `test/helpers.ts`) — the first method needing real multi-party Soroban auth, and the first place the generic single-signer build/submit design didn't just work unchanged.*
+
+## Member payouts (#521-#524)
+
+Stub: there is no real SDP client. `SDP_MODE=live` refuses to boot until #517.
+Nothing creates payouts on settlement until #518 (operator route meanwhile), and
+neither `payouts` command is scheduled. See "Member payouts" in `README.md`.

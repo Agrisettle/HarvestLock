@@ -51,7 +51,11 @@ export interface ImpactStats {
   };
   /** Per settlement token: amounts in different tokens are never added together. */
   volume: TokenVolume[];
-  /** Member payouts go through SDP, which isn't integrated yet; null until it is, never 0. */
+  /**
+   * Null until real member payouts exist, never 0. The payout ledger
+   * (migration 016) is there, but SDP_MODE=live is refused until the SDP
+   * client (#517) lands, so its rows are sandbox payments or cash records.
+   */
   paymentsToMembers: null;
   payout: {
     /** Median seconds from delivery confirmed to settlement, as first observed by the API. */

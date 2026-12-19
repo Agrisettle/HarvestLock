@@ -62,11 +62,15 @@ Two known differences:
 
 ## Paid to member farmers
 
-Not tracked yet. Payouts from a cooperative to its members are planned
-to go through the Stellar Disbursement Platform
-([`sdp-integration-plan.md`](./sdp-integration-plan.md)), which isn't
-integrated. The API returns `null` here, never `0`, and the site says
-"Not tracked yet".
+Not tracked yet. Payouts from a cooperative to its members go through
+the Stellar Disbursement Platform
+([`sdp-integration-plan.md`](./sdp-integration-plan.md)). The API's
+payout ledger (`payouts`, migration 016) exists, but `SDP_MODE=live` is
+refused until the SDP client (#517) is merged. Until then its rows are
+sandbox payments or cash records, and counting them as farmers paid
+would overstate the figure. The API returns `null` here, never `0`, and
+the site says "Not tracked yet". Once live payouts run, this becomes the
+sum of `paid` payouts per token on mainnet.
 
 ## Median time to payout
 
