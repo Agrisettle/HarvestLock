@@ -3,6 +3,8 @@ import cors from "@fastify/cors";
 import { bucket, identity, budget, WindowStore, onExceeded } from "./limits.js";
 import { registerSponsor } from "./stellar/coopSponsor.js";
 import { registerPayoutRoutes } from "./payouts/routes.js";
+import { registerSdpWebhookRoutes } from "./payouts/webhooks.js";
+import { createSettlementBatch, settledPayoutAmount } from "./payouts/payouts.js";
 import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
@@ -193,6 +195,17 @@ async function observeCommitment(
   await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
     log.warn({ err }, "failed to record SMS notification events");
   });
+  // #518: a settled commitment queues its member remaining payout for the
+  // cooperative's one-signature approval. Idempotent on replay; best effort so
+  // an SDP/Postgres hiccup never turns an on-chain settlement into an error.
+  if (commitment.status === "Settled") {
+    const total = settledPayoutAmount(commitment);
+    if (total > 0n) {
+      await createSettlementBatch(contractId, total).catch((err: unknown) => {
+        log.warn({ err }, "failed to create settlement payout batch");
+      });
+    }
+  }
 }
 
 async function applySubmitSideEffects(
@@ -463,6 +476,24 @@ async function loadImpactStats(): Promise<ImpactStats> {
 export async function buildServer(options: BuildServerOptions = {}) {
   const app = Fastify({ logger: true });
 
+  // Keep the exact JSON bytes for webhook signature checks while preserving
+  // normal parsed JSON for every other route.
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    const raw = typeof body === "string" ? body : "";
+    (req as typeof req & { rawBody?: string }).rawBody = raw;
+    if (!raw.trim()) return done(null, {});
+    try {
+      done(null, JSON.parse(raw));
+    } catch {
+      // Keep Fastify's default wording and 400 status for malformed JSON.
+      const bad = new Error("Body is not valid JSON but content-type is set to 'application/json'") as Error & {
+        statusCode?: number;
+      };
+      bad.statusCode = 400;
+      done(bad, undefined);
+    }
+  });
+
   // Resolved once at boot so a misconfigured gateway (SMS_PROVIDER=termii
   // without its key, an unknown SMS_LOCALE) fails the process at startup,
   // not on the first farmer-facing event weeks later.
@@ -709,6 +740,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // from the deployer, which also pays for every read simulation.
   registerSponsor(app);
   registerPayoutRoutes(app);
+  registerSdpWebhookRoutes(app);
   const deployRateLimit = {
     max: Number(process.env.DEPLOY_RATE_LIMIT_MAX ?? 5),
     timeWindow: Number(process.env.DEPLOY_RATE_LIMIT_WINDOW_MS ?? 10 * 60_000),
