@@ -2287,10 +2287,15 @@ describe("rate limiting (limiter engages; 429 carries Retry-After)", () => {
     // Fastify without listen() holds no port and @fastify/rate-limit's
     // LocalStore is a plain LRU with no timers.
     const savedNodeEnv = process.env.NODE_ENV;
+    await pool.query("DELETE FROM rate_windows");
+    const oldAuditKey = process.env.AUDIT_HMAC_KEY;
+    process.env.AUDIT_HMAC_KEY = Keypair.random().publicKey();
     process.env.NODE_ENV = "development";
     try {
       limitedApp = await buildServer();
     } finally {
+      if (oldAuditKey === undefined) delete process.env.AUDIT_HMAC_KEY;
+      else process.env.AUDIT_HMAC_KEY = oldAuditKey;
       process.env.NODE_ENV = savedNodeEnv;
     }
   });
@@ -2361,10 +2366,15 @@ describe("POST /commitments/deploy protection", () => {
   beforeAll(async () => {
     process.env.DEPLOYER_SECRET_KEY = Keypair.random().secret();
     process.env.DEPLOY_RATE_LIMIT_MAX = "3";
+    await pool.query("DELETE FROM rate_windows");
+    const oldAuditKey = process.env.AUDIT_HMAC_KEY;
+    process.env.AUDIT_HMAC_KEY = Keypair.random().publicKey();
     process.env.NODE_ENV = "development";
     try {
       deployApp = await buildServer();
     } finally {
+      if (oldAuditKey === undefined) delete process.env.AUDIT_HMAC_KEY;
+      else process.env.AUDIT_HMAC_KEY = oldAuditKey;
       process.env.NODE_ENV = savedEnv.NODE_ENV;
       process.env.DEPLOY_RATE_LIMIT_MAX = savedEnv.DEPLOY_RATE_LIMIT_MAX;
       if (savedEnv.DEPLOY_RATE_LIMIT_MAX === undefined) delete process.env.DEPLOY_RATE_LIMIT_MAX;

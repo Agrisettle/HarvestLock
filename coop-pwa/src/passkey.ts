@@ -9,7 +9,7 @@ export function savedAddress() {
 }
 export async function available() {
   return Boolean(sponsor && window.isSecureContext && window.PublicKeyCredential &&
-    PublicKeyCredential.parseCreationOptionsFromJSON &&
+    typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function" &&
     await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
 }
 async function post(path: string, body: unknown) {
