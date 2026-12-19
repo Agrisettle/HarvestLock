@@ -160,6 +160,36 @@ export const API_OPERATIONS = [
     "path": "/commitments/{contractId}/evidence/{evidenceId}/file"
   },
   {
+    "operationId": "getArbiterQueue",
+    "method": "GET",
+    "path": "/arbiters/{address}/disputes"
+  },
+  {
+    "operationId": "declareArbiterConflict",
+    "method": "POST",
+    "path": "/commitments/{contractId}/arbiter/declarations"
+  },
+  {
+    "operationId": "buildAcceptArbitration",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/accept-arbitration"
+  },
+  {
+    "operationId": "createArbiterRuling",
+    "method": "POST",
+    "path": "/commitments/{contractId}/arbiter/rulings"
+  },
+  {
+    "operationId": "recordArbiterRulingExecution",
+    "method": "POST",
+    "path": "/commitments/{contractId}/arbiter/rulings/{rulingId}/execution"
+  },
+  {
+    "operationId": "listPublicRulings",
+    "method": "GET",
+    "path": "/commitments/{contractId}/rulings"
+  },
+  {
     "operationId": "getTransactionStatus",
     "method": "GET",
     "path": "/transactions/{hash}"

@@ -2,12 +2,6 @@
   "name": "harvestlock",
   "private": true,
   "version": "0.0.0",
-  "workspaces": [
-    "packages/*",
-    "buyer-app",
-    "coop-pwa",
-    "warehouse-app"
-  ],
   "scripts": {
     "generate:api-client": "node scripts/generate-api-client.mjs"
   },
