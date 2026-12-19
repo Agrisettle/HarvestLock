@@ -161,6 +161,8 @@
   "payouts.offline": "Offline. Showing the last sync; actions need a connection.",
   "payouts.none": "No payouts yet.",
   "payouts.allPaid": "Every payment is closed.",
+  "payouts.batchPending": "Settlement payouts wait for your approval.",
+  "payouts.approveBatch": "Approve settlement payouts",
   "payouts.waiting": "{count} of {total} payments still open.",
   "payouts.lastSync": "Last synced {date} UTC",
   "payouts.member": "Member",

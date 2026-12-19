@@ -4,9 +4,12 @@ import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { pool } from "../db/pool.js";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../errors.js";
 import {
+  approveSettlementBatch,
+  choosePayoutClaim,
   correctPhone,
   createPayouts,
   getPayout,
+  getPayoutClaim,
   listPayouts,
   markCash,
   maskPhone,
@@ -36,8 +39,7 @@ function isOperator(req: FastifyRequest): boolean {
  * shortcut: a signature is reusable for 10 minutes and only G... cooperatives
  * can sign; replace with real sessions when the API gets an auth model.
  */
-async function authorize(req: FastifyRequest, contractId: string): Promise<string> {
-  if (isOperator(req)) return "operator";
+async function authorizeCooperative(req: FastifyRequest, contractId: string): Promise<string> {
   const { rows } = await pool.query<{ cooperative_address: string }>(
     "SELECT cooperative_address FROM commitments WHERE contract_id = $1",
     [contractId],
@@ -57,6 +59,11 @@ async function authorize(req: FastifyRequest, contractId: string): Promise<strin
     throw new ForbiddenError("sign in as this commitment's cooperative");
   }
   return cooperative;
+}
+
+async function authorize(req: FastifyRequest, contractId: string): Promise<string> {
+  if (isOperator(req)) return "operator";
+  return authorizeCooperative(req, contractId);
 }
 
 function contractParam(contractId: string): string {
@@ -82,10 +89,46 @@ export function registerPayoutRoutes(app: FastifyInstance) {
         phone: maskPhone(p.phone),
         needsPhoneCorrection: p.status === "failed" || (!p.phone && p.status !== "paid" && p.status !== "paid_cash"),
         escalated: p.escalated_at !== null,
+        batchId: p.batch_id,
+        batchStatus: p.batch_status,
+        txHash: p.provider_tx_hash,
         updatedAt: p.updated_at.toISOString(),
       })),
     };
   });
+
+  // #518: the cooperative approves a settlement batch with one SEP-53
+  // signature before the worker may release any member payout.
+  app.post<{ Params: { contractId: string; batchId: string } }>(
+    "/commitments/:contractId/payout-batches/:batchId/approve",
+    async (req) => {
+      const contractId = contractParam(req.params.contractId);
+      const batchId = req.params.batchId;
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) {
+        throw new BadRequestError("batchId is not a UUID");
+      }
+      const cooperative = await authorizeCooperative(req, contractId);
+      await approveSettlementBatch(contractId, batchId, cooperative);
+      return { ok: true };
+    },
+  );
+
+  // #520: public claim landing data and the member's cash-out / keep choice.
+  // The token in the SMS is the bearer secret; no phone or member hash is returned.
+  app.get<{ Params: { token: string } }>("/payouts/claim/:token", async (req) => {
+    return { claim: await getPayoutClaim(req.params.token) };
+  });
+
+  app.post<{ Params: { token: string }; Body: { choice?: string } }>(
+    "/payouts/claim/:token/choice",
+    async (req) => {
+      const choice = req.body?.choice;
+      if (choice !== "cash_out" && choice !== "keep") {
+        throw new BadRequestError("choice must be cash_out or keep");
+      }
+      return { claim: await choosePayoutClaim(req.params.token, choice) };
+    },
+  );
 
   // Operator-only until the settlement trigger (#518) creates these itself.
   app.post<{ Params: { contractId: string }; Body: { tranche?: string; amount?: string } }>(

@@ -203,3 +203,15 @@ check (#145, #152).
 Shown on a commitment to its connected cooperative wallet. Loading asks Freighter
 to sign one message (no transaction); the API accepts it for 10 minutes. The last
 sync, with numbers already masked, is kept in `localStorage` for offline reading.
+A pending settlement batch shows an "Approve settlement payouts" button, which
+sends the same cooperative signature to release that batch (#518).
+
+## Member claim landing page
+
+`claim.html` (built from `src/claim/`) is a separate small entry for the SMS
+invite link (`/coop/claim.html?token=...`). It verifies the token through the
+public claim API, shows the amount, stage and source commitment, and records
+`cash_out` or `keep`. It uses system fonts, no images and no wallet SDK; the
+claim route loads about 73 KB gzip in the production build. English, Hausa,
+Yoruba and Igbo copy live in `src/claim/claimI18n.ts`; the non-English drafts
+still need review by a native speaker.

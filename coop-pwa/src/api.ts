@@ -383,6 +383,9 @@ export interface PayoutRow {
   phone: string | null;
   needsPhoneCorrection: boolean;
   escalated: boolean;
+  batchId?: string | null;
+  batchStatus?: "pending_approval" | "approved" | "rejected" | null;
+  txHash?: string | null;
   updatedAt: string;
 }
 
@@ -426,4 +429,17 @@ export function payoutAction(
   body: { phoneNumber?: string; reason?: string } = {},
 ): Promise<{ ok: true }> {
   return payoutRequest(`/payouts/${payoutId}/${action}`, session, body);
+}
+
+/** One cooperative signature approves a settlement batch before its payouts are released (#518). */
+export function approvePayoutBatch(
+  contractId: string,
+  batchId: string,
+  session: PayoutSession,
+): Promise<{ ok: true }> {
+  return payoutRequest(
+    `/commitments/${encodeURIComponent(contractId)}/payout-batches/${encodeURIComponent(batchId)}/approve`,
+    session,
+    {},
+  );
 }

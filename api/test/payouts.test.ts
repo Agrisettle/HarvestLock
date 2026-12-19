@@ -63,7 +63,9 @@ beforeAll(async () => {
 });
 // The worker looks at every open payout, so each test starts with none.
 beforeEach(async () => {
-  await pool.query("TRUNCATE payout_transitions, payouts, sandbox_payments, reconciliation_reports");
+  await pool.query(
+    "TRUNCATE payout_transitions, payout_invites, sdp_disbursements, sdp_webhook_events, payout_batches, payouts, sandbox_payments, reconciliation_reports",
+  );
   sent.length = 0;
 });
 // Other test files page through the commitments table, so leave no rows behind.
@@ -77,7 +79,7 @@ afterAll(async () => {
 describe("SDP_MODE", () => {
   const testnet = { STELLAR_NETWORK_PASSPHRASE: Networks.TESTNET };
   const mainnet = { STELLAR_NETWORK_PASSPHRASE: Networks.PUBLIC };
-  const creds = { SDP_BASE_URL: "https://sdp.example", SDP_API_KEY: "k" };
+  const creds = { SDP_BASE_URL: "https://sdp.example", SDP_TENANT_NAME: "tenant", SDP_API_KEY: "k" };
 
   it("defaults to off and allows the sandbox away from mainnet", () => {
     expect(sdpModeFromEnv(testnet)).toBe("off");
@@ -85,11 +87,16 @@ describe("SDP_MODE", () => {
     expect(sdpModeFromEnv({ ...testnet, SDP_MODE: "sandbox" })).toBe("sandbox");
   });
 
+  it("allows live mode on mainnet when the SDP client is configured", () => {
+    expect(sdpModeFromEnv({ ...mainnet, SDP_MODE: "live", ...creds })).toBe("live");
+    expect(sdpModeFromEnv({ ...mainnet, SDP_MODE: "live", SDP_BASE_URL: "https://sdp.example", SDP_TENANT_NAME: "tenant", SDP_OPERATOR_EMAIL: "a@b.c", SDP_OPERATOR_PASSWORD: "pw" })).toBe("live");
+  });
+
   it.each([
     [{ ...testnet, SDP_MODE: "live", ...creds }, /refused unless the network is mainnet/],
     [{ ...mainnet, SDP_MODE: "sandbox" }, /refused on mainnet/],
-    [{ ...mainnet, SDP_MODE: "live" }, /needs SDP_BASE_URL and SDP_API_KEY/],
-    [{ ...mainnet, SDP_MODE: "live", ...creds }, /#517/],
+    [{ ...mainnet, SDP_MODE: "live" }, /needs SDP_BASE_URL and SDP_TENANT_NAME/],
+    [{ ...mainnet, SDP_MODE: "live", SDP_BASE_URL: "https://sdp.example", SDP_TENANT_NAME: "t" }, /SDP_API_KEY or SDP_OPERATOR_EMAIL/],
     [{ ...testnet, SDP_MODE: "on" }, /off, sandbox or live/],
   ])("refuses to start with %o", (env, message) => {
     expect(() => sdpModeFromEnv(env)).toThrow(message);
