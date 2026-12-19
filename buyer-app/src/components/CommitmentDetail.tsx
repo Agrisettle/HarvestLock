@@ -3,6 +3,7 @@ import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
+import { PublicRulings } from "./PublicRulings";
 import { FxEstimateSection } from "./FxEstimateSection";
 import { AddressChip } from "./AddressChip";
 import { formatDuration, formatTokenAmount } from "../amount";
@@ -128,6 +129,7 @@ export function CommitmentDetail({
         walletAddress={walletAddress}
         onDisputeChanged={onDisputeChanged}
       />
+      <PublicRulings contractId={contractId} />
 
       <dl className="party-grid" aria-label="Commitment details">
         <div>
