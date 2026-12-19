@@ -489,6 +489,125 @@ paths:
                   hash: { type: string, pattern: '^[0-9a-f]{64}$' }
         '400': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation:
+    get:
+      operationId: getMediationThread
+      summary: The current dispute's mediation thread (issue #582)
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Entries oldest first; `disputed` false and no entries when the commitment isn't Disputed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [disputed, disputeDeadline, entries]
+                properties:
+                  disputed: { type: boolean }
+                  disputeDeadline: { type: [string, 'null'] }
+                  entries: { type: array, items: { $ref: '#/components/schemas/MediationEntry' } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation/messages:
+    post:
+      operationId: postMediationMessage
+      summary: Post a signed message to the thread
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorPublicKey, body, issuedAt, signature]
+              properties:
+                authorPublicKey: { type: string }
+                body: { type: string, maxLength: 2000 }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/mediation.md. }
+      responses:
+        '201': { description: Recorded., content: { application/json: { schema: { $ref: '#/components/schemas/MediationEntry' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation/offers:
+    post:
+      operationId: postMediationOffer
+      summary: Make a settlement offer (resume, or split the remaining escrow)
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorPublicKey, offerType, body, issuedAt, signature]
+              properties:
+                authorPublicKey: { type: string }
+                offerType: { type: string, enum: [resume, split] }
+                cooperativeBps: { type: integer, minimum: 0, maximum: 10000, description: Required for split, refused for resume. }
+                body: { type: string, maxLength: 2000 }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/mediation.md. }
+      responses:
+        '201': { description: Offer open., content: { application/json: { schema: { $ref: '#/components/schemas/MediationEntry' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation/offers/{offerId}/accept:
+    post:
+      operationId: acceptMediationOffer
+      summary: Accept an offer, staging its multi-party resolution proposal
+      description: >-
+        resume stages resolve_dispute (buyer, cooperative and warehouse
+        operator sign); split stages resolve_dispute_split(cooperative_bps)
+        (buyer and cooperative sign). Continue with the usual
+        propose/sign/refresh-ready/submit flow.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accepterPublicKey, issuedAt, signature]
+              properties:
+                accepterPublicKey: { type: string }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/mediation.md. }
+      responses:
+        '201':
+          description: Offer accepted and proposal staged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offer, proposal]
+                properties:
+                  offer: { $ref: '#/components/schemas/MediationEntry' }
+                  proposal: { type: object }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation/offers/{offerId}/withdraw:
+    post:
+      operationId: withdrawMediationOffer
+      summary: Withdraw your own open offer
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorPublicKey, issuedAt, signature]
+              properties:
+                authorPublicKey: { type: string }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/mediation.md. }
+      responses:
+        '200': { description: Withdrawn., content: { application/json: { schema: { $ref: '#/components/schemas/MediationEntry' } } } }
+        default: { $ref: '#/components/responses/Error' }
   /transactions/{hash}:
     get:
       operationId: getTransactionStatus
@@ -774,6 +893,23 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    MediationEntry:
+      type: object
+      required: [id, kind, author, body, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [message, offer, system] }
+        author: { type: [string, 'null'] }
+        body: { type: string, description: Text, or for system entries an event key (offer_accepted, offer_withdrawn, offer_superseded). }
+        offerType: { type: [string, 'null'], enum: [resume, split, null] }
+        cooperativeBps: { type: [integer, 'null'] }
+        status: { type: [string, 'null'], enum: [open, accepted, withdrawn, superseded, null] }
+        acceptedBy: { type: [string, 'null'] }
+        proposalId: { type: [string, 'null'] }
+        offerId: { type: [string, 'null'], description: For system entries, the offer the event is about. }
+        signedMessage: { type: [string, 'null'] }
+        signature: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
     BuyerVerification:
       type: object
       required: [account, anchor_domain, sep12_status, sep12_customer_id, checked_at, expires_at]

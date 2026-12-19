@@ -173,6 +173,16 @@ IndexedDB via `fake-indexeddb`, plus 2 new `App.test.tsx` scenarios
 (queues on a network failure, then a successful retry clears it) —
 same fetch-mocking conventions as every other write action here.
 
+**Mediation thread** (`src/components/MediationThread.tsx`, `src/mediation.ts`,
+issue #582): inside the dispute section while a commitment is
+`Disputed`, a thread where the parties post messages and settlement
+offers, each signed in Freighter (`signMessage`, SEP-53), since the API
+has no session to identify them. An offer either resumes the deal or
+splits the remaining escrow by a percentage. Another party accepting it
+stages the matching resolution, which the dispute section's existing
+approve/finalize buttons complete; a split's status text says it's a
+split. Every string, system events included, goes through the i18n catalog (`mediation.*`). See [`../docs/mediation.md`](../docs/mediation.md).
+
 **Deferred, per `TASKS.md`**:
 - Phone-based auth (PRD §4.6) — needs the API's identity/session model decided first. Freighter is a stand-in, not this.
 - Allocation-ledger / per-member display — the API side is done (`api/HANDOFF.md`), nothing built for this frontend yet.
