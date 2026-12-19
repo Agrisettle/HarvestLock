@@ -46,6 +46,7 @@ import { EvidenceTimeline } from "./EvidenceTimeline";
  * not a shared package.
  */
 export function DisputeSection({
+  commitment,
   actions,
   contractId,
   walletAddress,
@@ -214,7 +215,7 @@ export function DisputeSection({
         <p className="cancel-status" role="status">Approved — waiting for the proposer to finalize.</p>
       )}
 
-      {disputed && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
+      {disputed && commitment && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
     </div>
   );
 }
