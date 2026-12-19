@@ -24,7 +24,7 @@ export function ActionReasons({ state, names }: { state: ActionsState; names: Ac
       <ul>
         {unavailable.map((n) => (
           <li key={n}>
-            <strong>{t(`actions.label.${n}`)}:</strong> {state.response.actions[n].reason}
+            <strong>{`${t(`actions.label.${n}`)}:`}</strong> {state.response.actions[n].reason}
           </li>
         ))}
       </ul>
