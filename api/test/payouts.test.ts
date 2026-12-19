@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Keypair, Networks, StrKey } from "@stellar/stellar-sdk";
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
@@ -33,6 +33,7 @@ const sms = {
 };
 
 let app: FastifyInstance;
+const seeded: string[] = [];
 let contractId: string;
 const adapter = sandboxAdapter(0);
 // Far enough ahead that every retry delay has passed, short of escalation by age.
@@ -42,6 +43,7 @@ const run = (now = new Date()) => runPayouts({ adapter, sms, now, log: () => {} 
 /** A commitment with one member per phone number, each with an equal share. */
 async function seed(...phones: string[]) {
   contractId = StrKey.encodeContract(randomBytes(32));
+  seeded.push(contractId);
   await pool.query(
     `INSERT INTO commitments (contract_id, buyer_address, cooperative_address, warehouse_address, token_address,
        total_amount, advance1_bps, advance2_bps, claim_window_secs, status)
@@ -63,6 +65,10 @@ beforeAll(async () => {
 beforeEach(async () => {
   await pool.query("TRUNCATE payout_transitions, payouts, sandbox_payments, reconciliation_reports");
   sent.length = 0;
+});
+// Other test files page through the commitments table, so leave no rows behind.
+afterEach(async () => {
+  await pool.query("DELETE FROM commitments WHERE contract_id = ANY($1)", [seeded.splice(0)]);
 });
 afterAll(async () => {
   await app.close();
