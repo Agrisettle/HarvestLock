@@ -115,7 +115,12 @@ beforeEach(() => {
     "fetch",
     withAvailableActions(
       (url: RequestInfo | URL, init?: RequestInit) =>
-        String(url).endsWith("/oracle-config") ? Promise.resolve(jsonResponse({ config: null })) : fetchMock(url, init),
+        String(url).endsWith("/oracle-config")
+          ? Promise.resolve(jsonResponse({ config: null }))
+          : // MediationThread (#582) reads /mediation for a disputed commitment, same reasoning.
+            String(url).endsWith("/mediation")
+            ? Promise.resolve(jsonResponse({ disputed: false, disputeDeadline: null, entries: [] }))
+            : fetchMock(url, init),
       () => allowedActions,
     ),
   );

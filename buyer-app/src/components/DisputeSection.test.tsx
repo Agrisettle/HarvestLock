@@ -14,6 +14,7 @@ import * as wallet from "../wallet";
 vi.mock("../wallet", () => ({
   signAuthEntry: vi.fn(),
   signTransactionXdr: vi.fn(),
+  signMessage: vi.fn(),
 }));
 
 const baseCommitment: CommitmentDetail = {
@@ -64,7 +65,15 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  // A disputed commitment also renders MediationThread (#582), which reads
+  // /mediation on its own schedule. Answer it here, outside each test's
+  // ordered queue, so it can't steal a proposal response.
+  // MediationThread.test.tsx covers the thread itself.
+  vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) =>
+    String(args[0]).endsWith("/mediation")
+      ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))
+      : (fetchMock as unknown as typeof fetch)(...args),
+  );
   vi.mocked(wallet.signAuthEntry).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
 });
@@ -278,6 +287,30 @@ describe("DisputeSection", () => {
       expect(String(signCall?.[1]?.body)).toContain(approver);
     },
   );
+
+  it("words a split staged from mediation as a split, for the signer and the proposer (#582)", async () => {
+    const disputed = { ...baseCommitment, status: "Disputed", dispute_pre_status: "Locked" };
+    const splitProposal = {
+      id: "prop-split",
+      contract_id: "CXXX",
+      method: "resolve_dispute_split",
+      proposer_address: baseCommitment.buyer,
+      status: "pending",
+      pending_entries: [{ address: baseCommitment.cooperative, entry_xdr: "COOP_ENTRY_XDR" }],
+      ready_xdr: null,
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: splitProposal }));
+    const { unmount } = render(
+      <DisputeSection commitment={disputed} contractId="CXXX" walletAddress={baseCommitment.cooperative} onDisputeChanged={vi.fn()} />,
+    );
+    expect(await screen.findByText(/A settlement offer was accepted in mediation/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve resolution" })).toBeInTheDocument();
+    unmount();
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: splitProposal }));
+    render(<DisputeSection commitment={disputed} contractId="CXXX" walletAddress={baseCommitment.buyer} onDisputeChanged={vi.fn()} />);
+    expect(await screen.findByText("Settlement split proposed — waiting for the other party to approve.")).toBeInTheDocument();
+  });
 
   it("shows a rejection banner and leaves the proposal untouched when the auth-entry signature is declined", async () => {
     const disputed = { ...baseCommitment, status: "Disputed", dispute_pre_status: "Locked" };

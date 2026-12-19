@@ -102,3 +102,17 @@ export async function signAuthEntry(entryXdr: string, address: string): Promise<
   }
   return result.signedAuthEntry;
 }
+
+/** SEP-53 message signature, base64. Proves control of `address` without building a transaction. */
+export async function signMessage(message: string, address: string): Promise<string> {
+  const result = await withTimeout(
+    freighterApi.signMessage(message, { address, networkPassphrase: NETWORK_PASSPHRASE }),
+    60_000,
+    SIGNING_TIMEOUT_MESSAGE,
+  );
+  throwIfError(result.error);
+  const signed = result.signedMessage;
+  if (!signed) throw new Error("Freighter returned no signature");
+  // Freighter 4+ returns base64 text; older releases return bytes.
+  return typeof signed === "string" ? signed : btoa(String.fromCharCode(...signed));
+}

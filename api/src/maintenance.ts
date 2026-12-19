@@ -11,7 +11,7 @@ export async function erase(signer:Keypair, now = new Date()) {
   try {
     await db.query("BEGIN");
     const { rows } = await db.query(
-      `UPDATE allocation_members m SET phone_number=NULL,salt=NULL,erased_at=$1
+      `UPDATE allocation_members m SET phone_number=NULL,payout_phone=NULL,salt=NULL,erased_at=$1
        FROM commitments c WHERE c.contract_id=m.contract_id AND c.status='Settled'
        AND c.updated_at <= $2 AND m.created_at <= $2 AND m.erased_at IS NULL
        RETURNING m.member_hash, c.cooperative_address`, [now,deadline]);

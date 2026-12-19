@@ -10,6 +10,7 @@ import {
 } from "../api";
 import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
+import { EvidenceTimeline } from "./EvidenceTimeline";
 
 /**
  * PRD's must-have "dispute flagging with defined escalation"
@@ -212,6 +213,8 @@ export function DisputeSection({
       {proposal?.status === "ready" && !iAmProposer && (
         <p className="cancel-status" role="status">Approved — waiting for the proposer to finalize.</p>
       )}
+
+      {disputed && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
     </div>
   );
 }

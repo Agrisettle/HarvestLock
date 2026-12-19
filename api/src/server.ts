@@ -2,10 +2,14 @@ import Fastify, { type FastifyBaseLogger } from "fastify";
 import cors from "@fastify/cors";
 import { bucket, identity, budget, WindowStore, onExceeded } from "./limits.js";
 import { registerSponsor } from "./stellar/coopSponsor.js";
+import { registerPayoutRoutes } from "./payouts/routes.js";
+import { registerSdpWebhookRoutes } from "./payouts/webhooks.js";
+import { createSettlementBatch, settledPayoutAmount } from "./payouts/payouts.js";
 import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
+import { registerAdminRoutes } from "./admin/routes.js";
 import { StrKey, Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   clearReadCache,
@@ -71,6 +75,19 @@ import {
 } from "./lotRegrades.js";
 import { networkPassphrase, rpcPool } from "./stellar/rpc.js";
 import { InviteError, inviteStore } from "./invites.js";
+import {
+  computeImpactStats,
+  createStatsCache,
+  readChainStates,
+  statsNetwork,
+  PAYOUT_DURATIONS_SQL,
+  STATS_COMMITMENTS_SQL,
+  type ImpactStats,
+  type StatsCommitmentRow,
+} from "./stats.js";
+import { mediationRoutes } from "./mediationRoutes.js";
+import { evidenceRoutes } from "./evidenceRoutes.js";
+import { arbiterRoutes } from "./arbiterRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -199,6 +216,17 @@ async function observeCommitment(
   await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
     log.warn({ err }, "failed to record SMS notification events");
   });
+  // #518: a settled commitment queues its member remaining payout for the
+  // cooperative's one-signature approval. Idempotent on replay; best effort so
+  // an SDP/Postgres hiccup never turns an on-chain settlement into an error.
+  if (commitment.status === "Settled") {
+    const total = settledPayoutAmount(commitment);
+    if (total > 0n) {
+      await createSettlementBatch(contractId, total).catch((err: unknown) => {
+        log.warn({ err }, "failed to create settlement payout batch");
+      });
+    }
+  }
 }
 
 async function applySubmitSideEffects(
@@ -445,6 +473,27 @@ export interface BuildServerOptions {
   /** Overrides KYB env config and the anchor network layer (tests). */
   kybConfig?: KybConfig;
   kybDeps?: KybDeps;
+  /** Overrides how `GET /stats` computes its figures (tests); production reads Postgres and the chain. */
+  statsLoader?: () => Promise<ImpactStats>;
+  /** Pins the arbiter routes' clock, in unix seconds (tests). */
+  arbiterNowSecs?: () => number;
+}
+
+/** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
+async function loadImpactStats(): Promise<ImpactStats> {
+  const { rows } = await pool.query<StatsCommitmentRow>(STATS_COMMITMENTS_SQL);
+  const chain = await readChainStates(
+    rows.map((r) => r.contract_id),
+    (contractId) => getCommitment(contractId),
+  );
+  const durations = await pool.query<{ secs: number }>(PAYOUT_DURATIONS_SQL);
+  return computeImpactStats({
+    rows,
+    chain,
+    payoutDurationsSecs: durations.rows.map((r) => Number(r.secs)),
+    network: statsNetwork(networkPassphrase),
+    now: new Date(),
+  });
 }
 
 export async function buildServer(options: BuildServerOptions = {}) {
@@ -464,6 +513,24 @@ export async function buildServer(options: BuildServerOptions = {}) {
         },
       },
     },
+  });
+
+  // Keep the exact JSON bytes for webhook signature checks while preserving
+  // normal parsed JSON for every other route.
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    const raw = typeof body === "string" ? body : "";
+    (req as typeof req & { rawBody?: string }).rawBody = raw;
+    if (!raw.trim()) return done(null, {});
+    try {
+      done(null, JSON.parse(raw));
+    } catch {
+      // Keep Fastify's default wording and 400 status for malformed JSON.
+      const bad = new Error("Body is not valid JSON but content-type is set to 'application/json'") as Error & {
+        statusCode?: number;
+      };
+      bad.statusCode = 400;
+      done(bad, undefined);
+    }
   });
 
   // Resolved once at boot so a misconfigured gateway (SMS_PROVIDER=termii
@@ -638,6 +705,14 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
 
+  // Public impact statistics (issue #577), recomputed at most once a day
+  // (src/stats.ts). Method: docs/impact-stats.md.
+  const impactStats = createStatsCache(options.statsLoader ?? loadImpactStats);
+  app.get("/stats", async (_req, reply) => {
+    const stats = await impactStats();
+    return reply.header("cache-control", "public, max-age=3600").send(stats);
+  });
+
   app.post<{
     Body: { draftId?: string; buyerAddress?: string; phoneNumber?: string; ttlMs?: number };
   }>("/invites", async (req, reply) => {
@@ -688,7 +763,36 @@ export async function buildServer(options: BuildServerOptions = {}) {
     },
   );
 
-  // Deploys a fresh, uninitialized contract instance (deployer-paid — no
+  const LEGACY_UNVERSIONED_PREFIXES = [
+    "/commitments",
+    "/transactions",
+    "/allocation-members",
+    "/kyb",
+    "/parties",
+  ];
+  const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
+
+  app.addHook("onRequest", async (req, reply) => {
+    const rawUrl = req.url;
+    const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+    if (
+      !pathOnly.startsWith("/v1/") &&
+      pathOnly !== "/v1" &&
+      LEGACY_UNVERSIONED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))
+    ) {
+      const target = `/v1${rawUrl}`;
+      reply
+        .header("Deprecation", "true")
+        .header("Sunset", API_SUNSET_DATE)
+        .header("Link", `<${target}>; rel="successor-version"`)
+        .redirect(target, 308);
+      return reply;
+    }
+  });
+
+  app.register(
+    async (app) => {
+      // Deploys a fresh, uninitialized contract instance (deployer-paid — no
   // party auth required for a bare deploy). The caller still has to drive
   // /tx/initialize + /transactions/submit to actually bring it to life.
   //
@@ -703,6 +807,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // Per-route limit, far below the global one: every call spends real XLM
   // from the deployer, which also pays for every read simulation.
   registerSponsor(app);
+  registerPayoutRoutes(app);
+  registerSdpWebhookRoutes(app);
   const deployRateLimit = {
     max: Number(process.env.DEPLOY_RATE_LIMIT_MAX ?? 5),
     timeWindow: Number(process.env.DEPLOY_RATE_LIMIT_WINDOW_MS ?? 10 * 60_000),
@@ -1295,7 +1401,13 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId/tx/resolve-dispute/propose", async (req) => {
     requireValidContractId(req.params.contractId);
-    const proposal = await findActiveProposal(req.params.contractId, "resolve_dispute");
+    // Also answers with a `resolve_dispute_split` proposal (staged by
+    // accepting a split offer in mediation, issue #582), so each app's
+    // existing dispute section can sign and finalize either kind; the
+    // proposal's `method` says which it is.
+    const proposal =
+      (await findActiveProposal(req.params.contractId, "resolve_dispute")) ??
+      (await findActiveProposal(req.params.contractId, "resolve_dispute_split"));
     return { proposal: proposal ? serializeProposal(proposal) : null };
   });
 
@@ -1459,6 +1571,14 @@ export async function buildServer(options: BuildServerOptions = {}) {
    * twice (or from two tabs) at once. Terminal rows are answered from
    * Postgres without touching the chain again.
    */
+  // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
+  await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+
+  // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
+  await app.register(evidenceRoutes, {});
+  // Arbiter console (issue #580): docs/arbiter-console.md.
+  await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
+
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);
     const hash = req.params.hash.toLowerCase();
@@ -1786,6 +1906,11 @@ export async function buildServer(options: BuildServerOptions = {}) {
       }
     );
   });
+    },
+    { prefix: "/v1" },
+  );
+
+  registerAdminRoutes(app);
 
   app.addHook("onClose", async () => {
     await pool.end();

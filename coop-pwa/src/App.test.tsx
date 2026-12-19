@@ -19,6 +19,7 @@ import { enqueueClaim, listQueuedClaims } from "./offlineQueue";
 vi.mock("./wallet", () => ({
   connectWallet: vi.fn(),
   signTransactionXdr: vi.fn(),
+  signMessage: vi.fn(),
 }));
 
 /**
@@ -113,8 +114,19 @@ let fetchMock: Mock<typeof fetch>;
 
 beforeEach(() => {
   allowedActions = ["claim_advance_1", "cancel", "reassign_buyer", "flag_dispute"];
-  fetchMock = vi.fn<typeof fetch>();
-  vi.stubGlobal("fetch", withAvailableActions(fetchMock, () => allowedActions));
+  fetchMock = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    withAvailableActions(
+      (...args: Parameters<typeof fetch>) =>
+        String(args[0]).endsWith("/oracle-config")
+          ? Promise.resolve(jsonResponse({ config: null }))
+          : String(args[0]).endsWith("/mediation")
+            ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))
+            : (fetchMock as unknown as typeof fetch)(...args),
+      () => allowedActions,
+    ),
+  );
   vi.mocked(wallet.connectWallet).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
   // App reads the offline queue from IndexedDB on mount -- a fresh
