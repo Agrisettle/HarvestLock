@@ -2131,6 +2131,107 @@
                     }
                 }
             ]
+        },
+        {
+            "name": "Dispute evidence",
+            "description": "Evidence and the shared dispute timeline (issue #579). Reads are signed for ten minutes by a party or the arbiter; every submission is SEP-53-signed over the content's SHA-256. See docs/dispute-evidence.md.",
+            "item": [
+                {
+                    "name": "Get dispute timeline",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "x-address",
+                                "value": "{{buyer}}"
+                            },
+                            {
+                                "key": "x-timestamp",
+                                "value": "<milliseconds since epoch, 13 digits>"
+                            },
+                            {
+                                "key": "x-signature",
+                                "value": "<base64 SEP-53 signature over HarvestLock:dispute-timeline:{{contractId}}:<x-timestamp>>"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/evidence/timeline",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "evidence",
+                                "timeline"
+                            ]
+                        },
+                        "description": "Chain events, intake records, the mediation thread and evidence, oldest first."
+                    }
+                },
+                {
+                    "name": "Submit evidence",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/evidence",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "evidence"
+                            ]
+                        },
+                        "description": "A note, a reading or a file (contentBase64, at most 2 MiB) from a party while Disputed. Add \"supersedes\": \"<your earlier evidence id>\" to correct an entry.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"submitterPublicKey\": \"{{warehouse}}\",\n  \"kind\": \"reading\",\n  \"label\": \"moisture\",\n  \"value\": \"14.2\",\n  \"unit\": \"%\",\n  \"note\": \"Lot 7, probe 3\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Download an evidence file",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "x-address",
+                                "value": "{{buyer}}"
+                            },
+                            {
+                                "key": "x-timestamp",
+                                "value": "<milliseconds since epoch, 13 digits>"
+                            },
+                            {
+                                "key": "x-signature",
+                                "value": "<base64 SEP-53 signature over HarvestLock:dispute-timeline:{{contractId}}:<x-timestamp>>"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/evidence/{{evidenceId}}/file",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "evidence",
+                                "{{evidenceId}}",
+                                "file"
+                            ]
+                        },
+                        "description": "The file's bytes as an attachment; x-content-sha256 carries its hash."
+                    }
+                }
+            ]
         }
     ],
     "variable": [
@@ -2213,6 +2314,11 @@
             "key": "signedKybChallengeXdr",
             "value": "",
             "description": "Paste the wallet-signed SEP-10 challenge here before Verify buyer with anchor."
+        },
+        {
+            "key": "evidenceId",
+            "value": "",
+            "description": "An evidence id from Submit evidence or the timeline, for Download an evidence file."
         }
     ]
 }

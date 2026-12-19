@@ -71,6 +71,7 @@ import {
   type StatsCommitmentRow,
 } from "./stats.js";
 import { mediationRoutes } from "./mediationRoutes.js";
+import { evidenceRoutes } from "./evidenceRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -1472,6 +1473,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
    */
   // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
   await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+
+  // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
+  await app.register(evidenceRoutes, {});
 
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);

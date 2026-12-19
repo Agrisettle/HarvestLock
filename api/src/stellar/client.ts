@@ -183,6 +183,27 @@ export async function getOracleConfig(contractId: string): Promise<OracleConfig 
   return (await simulateRead(contractId, "get_oracle_config")) as OracleConfig | null;
 }
 
+/**
+ * Every address the contract names as an arbiter for this commitment: the
+ * escalation arbiter (`get_escalation_config`, who may call `arbiter_rule`)
+ * and the fee-funded arbiter (`get_arbiter_config`, #446), deduplicated.
+ * Empty when neither is configured. A read that fails (an older contract
+ * without the method, or an RPC error) counts as "no arbiter from that
+ * source", so callers using this to grant access fail closed.
+ */
+export async function getArbiters(contractId: string): Promise<string[]> {
+  const read = async (method: string) => {
+    try {
+      const cfg = (await simulateRead(contractId, method)) as { arbiter?: unknown } | null;
+      return typeof cfg?.arbiter === "string" ? [cfg.arbiter] : [];
+    } catch {
+      return [];
+    }
+  };
+  const found = [...(await read("get_escalation_config")), ...(await read("get_arbiter_config"))];
+  return [...new Set(found)];
+}
+
 export interface OracleRate {
   price: bigint;
   timestamp: bigint;

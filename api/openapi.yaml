@@ -608,6 +608,91 @@ paths:
       responses:
         '200': { description: Withdrawn., content: { application/json: { schema: { $ref: '#/components/schemas/MediationEntry' } } } }
         default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/evidence/timeline:
+    get:
+      operationId: getDisputeTimeline
+      summary: The commitment's shared dispute timeline (issue #579)
+      description: >-
+        Chain events the API observed, intake records (delivery bookings and
+        lot regrades), the mediation thread and submitted evidence, oldest
+        first. Readable by the commitment's buyer, cooperative, warehouse
+        operator and arbiter, each signing `HarvestLock:dispute-timeline:<contractId>:<timestampMs>`
+        (SEP-53) for a ten-minute read, or by the operator with x-operator-key.
+        Superseded evidence stays on the timeline with `supersededBy` set.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/timelineAddress' }
+        - { $ref: '#/components/parameters/timelineTimestamp' }
+        - { $ref: '#/components/parameters/timelineSignature' }
+      responses:
+        '200':
+          description: The timeline.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [disputed, disputeDeadline, viewer, items]
+                properties:
+                  disputed: { type: boolean }
+                  disputeDeadline: { type: [string, 'null'] }
+                  viewer:
+                    type: object
+                    required: [address, role]
+                    properties:
+                      address: { type: [string, 'null'] }
+                      role: { type: string, enum: [buyer, cooperative, warehouse_operator, arbiter, operator] }
+                  items: { type: array, items: { $ref: '#/components/schemas/TimelineItem' } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/evidence:
+    post:
+      operationId: submitDisputeEvidence
+      summary: Submit signed evidence while Disputed (issue #579)
+      description: >-
+        A file (base64, at most 2 MiB), a note, or a reading, from the buyer,
+        the cooperative or the warehouse operator. The signature covers the
+        content's SHA-256 (docs/dispute-evidence.md). Evidence is never
+        edited: pass `supersedes` with the id of your own earlier entry to
+        correct it. 409 when not Disputed, on a replayed signature, or when
+        that entry is already superseded.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submitterPublicKey, kind, issuedAt, signature]
+              properties:
+                submitterPublicKey: { type: string }
+                kind: { type: string, enum: [file, note, reading] }
+                note: { type: string, maxLength: 4000, description: Required for a note; optional for a reading. }
+                label: { type: string, maxLength: 80, description: A reading's name, e.g. moisture. }
+                value: { type: string, pattern: '^-?[0-9]{1,12}(\.[0-9]{1,6})?$' }
+                unit: { type: string, maxLength: 20 }
+                fileName: { type: string, maxLength: 200 }
+                mediaType: { type: string }
+                contentBase64: { type: string, description: The file's bytes, base64. }
+                supersedes: { type: string, format: uuid }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/dispute-evidence.md. }
+      responses:
+        '201': { description: Recorded., content: { application/json: { schema: { $ref: '#/components/schemas/Evidence' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/evidence/{evidenceId}/file:
+    get:
+      operationId: getDisputeEvidenceFile
+      summary: Download a file submitted as evidence
+      description: Same readers as the timeline. Always served as an attachment, with the file's SHA-256 in x-content-sha256.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { name: evidenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/timelineAddress' }
+        - { $ref: '#/components/parameters/timelineTimestamp' }
+        - { $ref: '#/components/parameters/timelineSignature' }
+      responses:
+        '200': { description: The file's bytes., content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        default: { $ref: '#/components/responses/Error' }
   /transactions/{hash}:
     get:
       operationId: getTransactionStatus
@@ -856,6 +941,24 @@ components:
       required: true
       description: Stellar transaction hash, exactly 64 hexadecimal characters.
       schema: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
+    timelineAddress:
+      name: x-address
+      in: header
+      required: false
+      description: The reader's G-address (a party or the arbiter). Omit when sending x-operator-key.
+      schema: { type: string }
+    timelineTimestamp:
+      name: x-timestamp
+      in: header
+      required: false
+      description: Milliseconds since epoch, 13 digits, within ten minutes of the server clock.
+      schema: { type: string, pattern: '^[0-9]{13}$' }
+    timelineSignature:
+      name: x-signature
+      in: header
+      required: false
+      description: Base64 SEP-53 signature over `HarvestLock:dispute-timeline:<contractId>:<x-timestamp>`.
+      schema: { type: string }
   responses:
     Xdr:
       description: Unsigned transaction envelope XDR.
@@ -893,6 +996,54 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    Evidence:
+      type: object
+      required: [id, disputeDeadline, submitter, role, kind, contentSha256, signedMessage, signature, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        disputeDeadline: { type: string, description: The dispute it was submitted under. }
+        submitter: { type: string }
+        role: { type: string, enum: [buyer, cooperative, warehouse_operator] }
+        kind: { type: string, enum: [file, note, reading] }
+        note: { type: [string, 'null'] }
+        reading:
+          oneOf:
+            - type: 'null'
+            - type: object
+              properties:
+                label: { type: string }
+                value: { type: string }
+                unit: { type: [string, 'null'] }
+        file:
+          oneOf:
+            - type: 'null'
+            - type: object
+              properties:
+                name: { type: string }
+                mediaType: { type: string }
+                sizeBytes: { type: integer }
+                sha256: { type: string }
+        contentSha256: { type: string }
+        supersedes: { type: [string, 'null'], format: uuid }
+        supersededBy: { type: [string, 'null'], format: uuid }
+        signedMessage: { type: string }
+        signature: { type: string }
+        createdAt: { type: string, format: date-time }
+    TimelineItem:
+      type: object
+      required: [id, at, source, type, actor, detail]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time, description: For chain events, when the API observed the change. }
+        source: { type: string, enum: [chain, intake, mediation, evidence] }
+        type:
+          type: string
+          description: >-
+            chain: an sms_events key (delivery_confirmed, dispute_flagged...);
+            intake: delivery_slot_booked, delivery_slot_cancelled or lot_regraded;
+            mediation: message, offer or a system event key; evidence: file, note or reading.
+        actor: { type: [string, 'null'] }
+        detail: { type: object, description: Source-specific fields; for evidence, the Evidence object. }
     MediationEntry:
       type: object
       required: [id, kind, author, body, createdAt]

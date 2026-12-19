@@ -13,9 +13,12 @@ import { fileURLToPath } from "node:url";
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const serverSource = readFileSync(join(apiDir, "src/server.ts"), "utf8");
-// Route plugins registered from server.ts (src/mediationRoutes.ts, #582)
-// are scanned too, so their requests count as real routes.
-const routeSources = [serverSource, readFileSync(join(apiDir, "src/mediationRoutes.ts"), "utf8")].join("\n");
+// Route plugins registered from server.ts (src/mediationRoutes.ts, #582;
+// src/evidenceRoutes.ts, #579) are scanned too, so their requests count as
+// real routes.
+const routeSources = [serverSource, ...["src/mediationRoutes.ts", "src/evidenceRoutes.ts"].map((f) => readFileSync(join(apiDir, f), "utf8"))].join(
+  "\n",
+);
 
 interface CollectionItem {
   name: string;

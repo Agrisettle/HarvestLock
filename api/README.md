@@ -306,6 +306,20 @@ the public site's "By the numbers" section reads this route.
 `test/stats.test.ts` is network-free (pure functions plus the route with
 an injected loader).
 
+**Dispute evidence and timeline** (`src/evidence.ts`, `src/evidenceRoutes.ts`,
+`src/db/evidence.ts`, migration `018_dispute_evidence.sql`, issue #579):
+while a commitment is `Disputed`, its parties submit notes, readings and
+files (`POST /commitments/:contractId/evidence`). Each is signed over its
+content's SHA-256 and can't be edited, only superseded; a trigger rejects
+`UPDATE` and `DELETE` on the tables. `GET .../evidence/timeline` merges
+observed chain events, intake records, the mediation thread and evidence.
+Its readers are the parties and the arbiter (named by the contract's
+`get_escalation_config`/`get_arbiter_config`, read via `getArbiters` in
+`src/stellar/client.ts`) with a ten-minute signed read, or the operator.
+See [`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+`test/evidence.test.ts` needs Postgres and fakes the chain at the module
+boundary.
+
 **Mediation thread** (`src/mediation.ts`, `src/mediationRoutes.ts`,
 `src/db/mediation.ts`, migration `017_mediation.sql`, issue #582): while
 a commitment is `Disputed`, `GET/POST /commitments/:contractId/mediation…`
