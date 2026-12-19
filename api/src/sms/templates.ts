@@ -7,6 +7,8 @@
  * translators and maintainers edit.
  */
 
+import { IntlMessageFormat } from "intl-messageformat";
+
 export const SMS_EVENT_KEYS = [
   "advance_released",
   "checkpoint_marked",
@@ -68,13 +70,71 @@ export function isSmsLocale(value: unknown): value is SmsLocale {
   return typeof value === "string" && (SMS_LOCALES as readonly string[]).includes(value);
 }
 
+export const MAX_SMS_SEGMENTS = 2;
+
+const GSM7_BASIC = new Set(
+  "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\x1BÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà",
+);
+const GSM7_EXTENDED = new Set("^{}\\[~]|€");
+
+export interface SmsSegmentInfo {
+  encoding: "GSM-7" | "UCS-2";
+  /** Septets for GSM-7 (extended chars count as 2), UTF-16 code units for UCS-2. */
+  length: number;
+  segments: number;
+}
+
 /**
- * Renders one message. `{quantity}` is the only placeholder the reviewed
- * copy uses; docs/sms-templates.md asks for a short, grouped integer
- * ("1,200"), never a decimal.
+ * Measures SMS encoding and segment count according to GSM 03.38 / 3GPP TS 23.038.
+ * GSM-7: 160 septets for 1 segment, 153 septets per segment for multi-part.
+ * UCS-2: 70 code units for 1 segment, 67 code units per segment for multi-part.
+ */
+export function measureSmsSegments(text: string): SmsSegmentInfo {
+  let septets = 0;
+  let isGsm7 = true;
+
+  for (const ch of text) {
+    if (GSM7_BASIC.has(ch)) {
+      septets += 1;
+    } else if (GSM7_EXTENDED.has(ch)) {
+      septets += 2;
+    } else {
+      isGsm7 = false;
+      break;
+    }
+  }
+
+  if (isGsm7) {
+    const segments = septets <= 160 ? 1 : Math.ceil(septets / 153);
+    return { encoding: "GSM-7", length: septets, segments };
+  }
+
+  const length = text.length;
+  const segments = length <= 70 ? 1 : Math.ceil(length / 67);
+  return { encoding: "UCS-2", length, segments };
+}
+
+const formatterCache = new Map<string, IntlMessageFormat>();
+
+function getFormatter(locale: SmsLocale, eventKey: SmsEventKey): IntlMessageFormat {
+  const cacheKey = `${locale}:${eventKey}`;
+  let formatter = formatterCache.get(cacheKey);
+  if (!formatter) {
+    formatter = new IntlMessageFormat(SMS_TEMPLATES[locale][eventKey], locale);
+    formatterCache.set(cacheKey, formatter);
+  }
+  return formatter;
+}
+
+/**
+ * Renders one message via ICU MessageFormat. `{quantity}` is the only
+ * placeholder the reviewed copy uses; docs/sms-templates.md asks for a
+ * short, grouped integer ("1,200"), never a decimal.
  */
 export function renderSms(locale: SmsLocale, eventKey: SmsEventKey, vars: { quantity?: number } = {}): string {
-  const template = SMS_TEMPLATES[locale][eventKey];
-  const quantity = Number.isFinite(vars.quantity) ? Math.trunc(vars.quantity as number).toLocaleString("en-US") : "";
-  return template.replace("{quantity}", quantity);
+  const quantity = Number.isFinite(vars.quantity)
+    ? Math.trunc(vars.quantity as number).toLocaleString("en-US")
+    : "";
+  const formatted = getFormatter(locale, eventKey).format({ quantity });
+  return typeof formatted === "string" ? formatted : String(formatted);
 }

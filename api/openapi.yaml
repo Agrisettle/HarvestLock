@@ -7,8 +7,10 @@ info:
     envelopes, reading commitment state, and coordinating staged multi-party
     proposals. The API never signs a party's lifecycle transaction.
 servers:
+  - url: /v1
+    description: Version 1 public API (current).
   - url: /
-    description: Relative to the deployed API origin.
+    description: Legacy unversioned origin (deprecated; 308 redirects to /v1 during grace period).
 paths:
   /health:
     get:
