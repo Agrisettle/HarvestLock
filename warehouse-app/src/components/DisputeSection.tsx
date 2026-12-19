@@ -9,6 +9,7 @@ import {
   submitTx,
 } from "../api";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
+import { EvidenceTimeline } from "./EvidenceTimeline";
 
 /** Mirrors lib.rs's flag_dispute() reachable-state range — Locked through Delivered, never Draft (nothing escrowed yet to freeze) and never a terminal status. */
 const DISPUTABLE_STATUSES = new Set([
@@ -223,6 +224,8 @@ export function DisputeSection({
       {proposal?.status === "ready" && !iAmProposer && (
         <p className="cancel-status" role="status">Approved — waiting for the proposer to finalize.</p>
       )}
+
+      {disputed && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
     </div>
   );
 }

@@ -128,3 +128,13 @@ with `await expectNoA11yViolations(container);` for each state that
 matters (empty, error, pending, ready). `color-contrast` is disabled
 because jsdom can't compute it; contrast stays a manual and Lighthouse
 check (#145, #152).
+
+**Dispute timeline** (`src/components/EvidenceTimeline.tsx`, `src/evidence.ts`,
+issue #579): in the dispute section while a commitment is `Disputed`.
+After one wallet signature (good for ten minutes), the party sees chain
+events, warehouse intake, the mediation thread and every party's
+evidence in one list. It can add a note, a reading or a photo or
+document of up to 2 MB, each signed over its SHA-256, and can correct its
+own entries by superseding them. `src/evidence.ts` is byte-identical
+across buyer-app, coop-pwa and warehouse-app. See
+[`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).

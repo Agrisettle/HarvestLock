@@ -24,7 +24,7 @@ const sha256 = (data: string) => createHash("sha256").update(data).digest();
 /** SEP-53, what Freighter's signMessage produces. */
 export const sep53Hash = (message: string) => sha256(`Stellar Signed Message:\n${message}`);
 
-function isOperator(req: FastifyRequest): boolean {
+export function isOperator(req: FastifyRequest): boolean {
   const key = process.env.OPERATOR_API_KEY;
   const given = req.headers["x-operator-key"];
   if (!key || key.length < 32 || typeof given !== "string") return false;

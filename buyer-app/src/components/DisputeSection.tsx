@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
 import { MediationThread } from "./MediationThread";
+import { EvidenceTimeline } from "./EvidenceTimeline";
 
 /** Mirrors lib.rs's flag_dispute() reachable-state range — Locked through Delivered, never Draft (nothing escrowed yet to freeze) and never a terminal status. */
 const DISPUTABLE_STATUSES = new Set([
@@ -255,6 +256,8 @@ export function DisputeSection({
           onProposalStaged={refresh}
         />
       )}
+
+      {disputed && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
     </div>
   );
 }
