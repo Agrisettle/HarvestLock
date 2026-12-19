@@ -207,7 +207,7 @@ describe("server (HTTP layer)", () => {
       // which throws a plain Error with no status code -- Fastify's
       // default handling of that is 500, which is wrong for what's
       // unambiguously bad client input, not a server fault.
-      const res = await app.inject({ method: "GET", url: "/commitments/not-a-real-contract-id" });
+      const res = await app.inject({ method: "GET", url: "/v1/commitments/not-a-real-contract-id" });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/not a valid contract ID/);
     },
@@ -224,14 +224,14 @@ describe("server (HTTP layer)", () => {
       // rejected it with "invalid input syntax for type bigint" → 500.
       // buyer-app and coop-pwa call this route with no query string at
       // all, so that was their production list view broken.
-      const bare = await app.inject({ method: "GET", url: "/commitments" });
+      const bare = await app.inject({ method: "GET", url: "/v1/commitments" });
       expect(bare.statusCode).toBe(200);
       expect(Array.isArray(bare.json())).toBe(true);
 
       // Garbage values fall back to the same defaults instead of 500ing.
       const garbage = await app.inject({
         method: "GET",
-        url: "/commitments?limit=abc&offset=-1",
+        url: "/v1/commitments?limit=abc&offset=-1",
       });
       expect(garbage.statusCode).toBe(200);
       expect(Array.isArray(garbage.json())).toBe(true);
@@ -239,7 +239,7 @@ describe("server (HTTP layer)", () => {
       // Valid pagination still applies: limit=1 returns at most 1 row.
       const limited = await app.inject({
         method: "GET",
-        url: "/commitments?limit=1&offset=0",
+        url: "/v1/commitments?limit=1&offset=0",
       });
       expect(limited.statusCode).toBe(200);
       expect(limited.json().length).toBeLessThanOrEqual(1);
@@ -316,7 +316,7 @@ describe("server (HTTP layer)", () => {
       try {
         const res = await app.inject({
           method: "GET",
-          url: "/commitments?limit=1000000&offset=0",
+          url: "/v1/commitments?limit=1000000&offset=0",
         });
         expect(res.statusCode).toBe(200);
         const rows = res.json() as { contract_id: string }[];
@@ -411,7 +411,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/transactions/submit",
+        url: "/v1/transactions/submit",
         payload: { xdr: "AAAA", refreshContractId: "not-a-real-contract-id" },
       });
       expect(res.statusCode).toBe(400);
@@ -986,7 +986,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/confirm-delivery",
+        url: "/v1/commitments/not-a-real-contract-id/tx/confirm-delivery",
         payload: { deliveredQuantity: 500, gradeIndex: 0, sourcePublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1028,7 +1028,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/flag-dispute",
+        url: "/v1/commitments/not-a-real-contract-id/tx/flag-dispute",
         payload: { flagger: FAKE_PUBLIC_KEY, sourcePublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1163,7 +1163,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/set-allocation",
+        url: "/v1/commitments/not-a-real-contract-id/tx/set-allocation",
         payload: { members: [{ phoneNumber: "+2348012345678", shareBps: 5_000 }], sourcePublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1175,7 +1175,7 @@ describe("server (HTTP layer)", () => {
   it(
     "rejects a malformed contract ID on GET .../allocation before touching the network",
     async () => {
-      const res = await app.inject({ method: "GET", url: "/commitments/not-a-real-contract-id/allocation" });
+      const res = await app.inject({ method: "GET", url: "/v1/commitments/not-a-real-contract-id/allocation" });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/not a valid contract ID/);
     },
@@ -1189,7 +1189,7 @@ describe("server (HTTP layer)", () => {
     { label: "initialize window", method: "POST", url: `/commitments/${FAKE_CONTRACT_ID}/tx/initialize`, payload: { totalAmount: "1000000000", claimWindowSecs: "1", sourcePublicKey: FAKE_PUBLIC_KEY } },
     { label: "initialize amount", method: "POST", url: `/commitments/${FAKE_CONTRACT_ID}/tx/initialize`, payload: { totalAmount: "abc", sourcePublicKey: FAKE_PUBLIC_KEY } },
     { label: "set-allocation members", method: "POST", url: `/commitments/${FAKE_CONTRACT_ID}/tx/set-allocation`, payload: { members: [], sourcePublicKey: FAKE_PUBLIC_KEY } },
-    { label: "erasure memberHash", method: "DELETE", url: "/allocation-members/not-a-real-hash", payload: undefined },
+    { label: "erasure memberHash", method: "DELETE", url: "/v1/allocation-members/not-a-real-hash", payload: undefined },
   ] as const)("returns the {statusCode, error, message} envelope for $label", async ({ method, url, payload }) => {
     const res = await app.inject({ method, url, payload });
     expect(res.statusCode).toBe(400);
@@ -1203,7 +1203,7 @@ describe("server (HTTP layer)", () => {
   it(
     "rejects a malformed memberHash on the erasure endpoint",
     async () => {
-      const res = await app.inject({ method: "DELETE", url: "/allocation-members/not-a-real-hash" });
+      const res = await app.inject({ method: "DELETE", url: "/v1/allocation-members/not-a-real-hash" });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/64-character hex string/);
     },
@@ -1395,7 +1395,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/cancel/propose",
+        url: "/v1/commitments/not-a-real-contract-id/tx/cancel/propose",
         payload: { proposerPublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1433,7 +1433,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/reassign-buyer/propose",
+        url: "/v1/commitments/not-a-real-contract-id/tx/reassign-buyer/propose",
         payload: { proposerPublicKey: FAKE_PUBLIC_KEY, newBuyer: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1485,7 +1485,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/resolve-dispute/propose",
+        url: "/v1/commitments/not-a-real-contract-id/tx/resolve-dispute/propose",
         payload: { proposerPublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1669,7 +1669,7 @@ describe("server (HTTP layer)", () => {
       async () => {
         const res = await app.inject({
           method: "POST",
-          url: "/commitments/not-a-real-contract-id/tx/initialize",
+          url: "/v1/commitments/not-a-real-contract-id/tx/initialize",
           payload: validInitializeBody(),
         });
         expect(res.statusCode).toBe(400);
@@ -1738,7 +1738,7 @@ describe("server (HTTP layer)", () => {
         // parser's — asserted here so the whole #201 group is covered.
         const res = await app.inject({
           method: "POST",
-          url: "/commitments/deploy",
+          url: "/v1/commitments/deploy",
           payload: "{ not json",
           headers: { "content-type": "application/json" },
         });
@@ -2106,7 +2106,7 @@ describe("pending submissions (issue #405)", () => {
     try {
       const submitted = await app.inject({
         method: "POST",
-        url: "/transactions/submit",
+        url: "/v1/transactions/submit",
         payload: {
           xdr: "AAAA",
           completeProposalId: proposalId,
@@ -2188,7 +2188,7 @@ describe("pending submissions (issue #405)", () => {
     try {
       const submitted = await app.inject({
         method: "POST",
-        url: "/transactions/submit",
+        url: "/v1/transactions/submit",
         payload: {
           xdr: "AAAA",
           completeProposalId: proposalId,
@@ -2225,7 +2225,7 @@ describe("pending submissions (issue #405)", () => {
   }, 15_000);
 
   it("rejects a malformed hash with 400 and an untracked hash with 404", async () => {
-    const malformed = await app.inject({ method: "GET", url: "/transactions/not-a-hash" });
+    const malformed = await app.inject({ method: "GET", url: "/v1/transactions/not-a-hash" });
     expect(malformed.statusCode).toBe(400);
     expect(malformed.json().message).toMatch(/64 hexadecimal/);
 
@@ -2397,7 +2397,7 @@ describe("POST /commitments/deploy protection", () => {
   it("returns 503 without submitting anything when the deployer is below the balance floor", async () => {
     stubBalance(1n);
     const send = vi.spyOn(rpcServer, "sendTransaction");
-    const res = await deployApp.inject({ method: "POST", url: "/commitments/deploy" });
+    const res = await deployApp.inject({ method: "POST", url: "/v1/commitments/deploy" });
     expect(res.statusCode).toBe(503);
     expect(send).not.toHaveBeenCalled();
   });
@@ -2406,7 +2406,7 @@ describe("POST /commitments/deploy protection", () => {
     stubBalance(1n);
     const statuses: number[] = [];
     for (let i = 0; i < 4; i++) {
-      statuses.push((await deployApp.inject({ method: "POST", url: "/commitments/deploy" })).statusCode);
+      statuses.push((await deployApp.inject({ method: "POST", url: "/v1/commitments/deploy" })).statusCode);
     }
     // One request was already spent by the 503 test above (same IP bucket).
     expect(statuses).toEqual([503, 503, 429, 429]);
