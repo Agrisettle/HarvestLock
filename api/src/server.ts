@@ -72,6 +72,7 @@ import {
 } from "./stats.js";
 import { mediationRoutes } from "./mediationRoutes.js";
 import { evidenceRoutes } from "./evidenceRoutes.js";
+import { arbiterRoutes } from "./arbiterRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -441,6 +442,8 @@ export interface BuildServerOptions {
   kybDeps?: KybDeps;
   /** Overrides how `GET /stats` computes its figures (tests); production reads Postgres and the chain. */
   statsLoader?: () => Promise<ImpactStats>;
+  /** Pins the arbiter routes' clock, in unix seconds (tests). */
+  arbiterNowSecs?: () => number;
 }
 
 /** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
@@ -1476,6 +1479,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
   await app.register(evidenceRoutes, {});
+  // Arbiter console (issue #580): docs/arbiter-console.md.
+  await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
 
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);

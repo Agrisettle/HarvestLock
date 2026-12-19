@@ -14,6 +14,7 @@ import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
 import { CreateCommitmentForm, type CreateCommitmentFields, parseGradePriceBps } from "./components/CreateCommitmentForm";
 import { KybSection } from "./components/KybSection";
+import { ArbiterConsole } from "./components/ArbiterConsole";
 
 /** One page of the commitments list. Mirrors the API's default page size
  * (api/src/db/commitments.ts's DEFAULT_PAGE_SIZE) — the API clamps above
@@ -48,6 +49,7 @@ export default function App() {
   const kybBlocksCreate = kyb.required && !kyb.verified;
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [view, setView] = useState<"commitments" | "arbiter">("commitments");
 
   const refreshList = useCallback(() => {
     setListLoading(true);
@@ -195,6 +197,13 @@ export default function App() {
       <header className="app-header">
         <h1>HarvestLock — Buyer Dashboard</h1>
         <div className="header-actions">
+          <button
+            type="button"
+            className="refresh-button"
+            onClick={() => setView((v) => (v === "commitments" ? "arbiter" : "commitments"))}
+          >
+            {view === "commitments" ? "Arbiter console" : "Commitments"}
+          </button>
           <span className="tag">read-only reads · testnet</span>
           {walletAddress ? (
             <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
@@ -208,6 +217,11 @@ export default function App() {
 
       <main id="main-content" tabIndex={-1}>
         {walletError && <div className="error-banner" role="alert">{walletError}</div>}
+
+        {view === "arbiter" ? (
+          <ArbiterConsole walletAddress={walletAddress} />
+        ) : (
+          <>
 
         <form
           className="lookup"
@@ -305,6 +319,8 @@ export default function App() {
             </>
           )}
         </section>
+          </>
+        )}
       </main>
       {import.meta.env.VITE_BUILD_SHA && (
         <footer className="build-info">build {import.meta.env.VITE_BUILD_SHA}</footer>
