@@ -5,6 +5,8 @@ import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
+import { FxScenarioSection } from "./FxScenarioSection";
+import { SeasonContextSection } from "./SeasonContextSection";
 import { PayoutBoard } from "./PayoutBoard";
 import { AddressChip } from "./AddressChip";
 import { formatTokenAmount } from "../amount";
@@ -182,6 +184,9 @@ export function CommitmentDetail({
           <dd>{formatDuration(commitment.claim_window_secs, t, tPlural)}</dd>
         </div>
       </dl>
+
+      <FxScenarioSection commitment={commitment} contractId={contractId} />
+      <SeasonContextSection commitment={commitment} contractId={contractId} />
 
       {claimError && <div className="error-banner" role="alert">{claimError}</div>}
 

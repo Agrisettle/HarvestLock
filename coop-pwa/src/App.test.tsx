@@ -110,13 +110,20 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn();
-  // A disputed commitment also renders MediationThread (#582), which reads
-  // /mediation on its own schedule. Answer it here, outside each test's
-  // ordered queue, so it can't steal a response meant for something else.
-  // MediationThread.test.tsx covers the thread itself.
+  // Two routes are answered here, outside each test's ordered
+  // mockResolvedValueOnce queue, so neither can steal a response meant for
+  // something else; arguments are forwarded as given, so assertions on
+  // fetchMock's calls see exactly what the app passed.
+  // - FxScenarioSection (#576) reads /oracle-config for every detail it
+  //   shows. These tests are all plain deals (no oracle);
+  //   FxScenarioSection.test.tsx covers the oracle-configured paths.
+  // - A disputed commitment also renders MediationThread (#582), which reads
+  //   /mediation on its own schedule; MediationThread.test.tsx covers it.
   vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) =>
-    String(args[0]).endsWith("/mediation")
-      ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))
+    String(args[0]).endsWith("/oracle-config")
+      ? Promise.resolve(jsonResponse({ config: null }))
+      : String(args[0]).endsWith("/mediation")
+        ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))
       : (fetchMock as unknown as typeof fetch)(...args),
   );
   vi.mocked(wallet.connectWallet).mockReset();
