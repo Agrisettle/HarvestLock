@@ -293,6 +293,19 @@ oracle, an asset the oracle doesn't quote, or a quote older than
 404 if the commitment's contract was never initialized), not a
 quietly-wrong number and not an opaque 500.
 
+**Public impact statistics** (`GET /stats`, `src/stats.ts`, issue #577):
+commitment counts by live on-chain status, per-token volume committed and
+settled, amounts paid to cooperatives by the contract's own figures, and
+the median observed time from delivery to settlement. Recomputed at most
+once a day, because a run reads every known commitment's state from
+chain. Concurrent requests share one recompute, and a failed recompute
+keeps serving the previous figures. Each response names its network.
+Payments to member farmers are `null` until SDP is integrated. The method
+for every figure is in [`../docs/impact-stats.md`](../docs/impact-stats.md);
+the public site's "By the numbers" section reads this route.
+`test/stats.test.ts` is network-free (pure functions plus the route with
+an injected loader).
+
 **Mediation thread** (`src/mediation.ts`, `src/mediationRoutes.ts`,
 `src/db/mediation.ts`, migration `017_mediation.sql`, issue #582): while
 a commitment is `Disputed`, `GET/POST /commitments/:contractId/mediation…`

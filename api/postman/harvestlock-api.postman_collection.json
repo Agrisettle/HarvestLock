@@ -52,6 +52,29 @@
             ]
         },
         {
+            "name": "Impact statistics",
+            "description": "Public, chain-derived totals for this API's network (issue #577). Method: docs/impact-stats.md.",
+            "item": [
+                {
+                    "name": "Get impact statistics",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/stats",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "stats"
+                            ]
+                        },
+                        "description": "Commitment counts, per-token volume and amounts owed to cooperatives, and median time from delivery to settlement. Recomputed at most once a day."
+                    }
+                }
+            ]
+        },
+        {
             "name": "Deploy and initialize",
             "description": "Create a fresh escrow instance and initialize it.",
             "item": [

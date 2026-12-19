@@ -39,6 +39,54 @@ paths:
                 properties:
                   commitSha: { type: string }
                   buildTimestamp: { type: string, format: date-time }
+  /stats:
+    get:
+      operationId: getImpactStats
+      summary: Public impact statistics for this API's network
+      description: >-
+        Recomputed at most once a day from every cached commitment's live
+        on-chain state (issue #577). Each API instance serves one network,
+        named in `network`. Method: docs/impact-stats.md.
+      responses:
+        '200':
+          description: Current figures.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [network, generatedAt, commitments, volume, paymentsToMembers, payout]
+                properties:
+                  network: { type: string, enum: [testnet, mainnet, other] }
+                  generatedAt: { type: string, format: date-time }
+                  commitments:
+                    type: object
+                    required: [total, active, settled, ended, unreadable]
+                    properties:
+                      total: { type: integer }
+                      active: { type: integer }
+                      settled: { type: integer }
+                      ended: { type: integer }
+                      unreadable: { type: integer }
+                  volume:
+                    type: array
+                    items:
+                      type: object
+                      required: [token, committed, settled, paidToCooperatives]
+                      properties:
+                        token: { type: string }
+                        committed: { type: string, description: Integer base units. }
+                        settled: { type: string, description: Integer base units. }
+                        paidToCooperatives: { type: string, description: Integer base units. }
+                  paymentsToMembers:
+                    type: 'null'
+                    description: Not tracked until the SDP payout integration exists.
+                  payout:
+                    type: object
+                    required: [medianSecs, sampleSize]
+                    properties:
+                      medianSecs: { type: [number, 'null'] }
+                      sampleSize: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
   /commitments/deploy:
     post:
       operationId: deployCommitment

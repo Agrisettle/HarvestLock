@@ -60,6 +60,16 @@ import {
 } from "./lotRegrades.js";
 import { networkPassphrase, rpcPool } from "./stellar/rpc.js";
 import { InviteError, inviteStore } from "./invites.js";
+import {
+  computeImpactStats,
+  createStatsCache,
+  readChainStates,
+  statsNetwork,
+  PAYOUT_DURATIONS_SQL,
+  STATS_COMMITMENTS_SQL,
+  type ImpactStats,
+  type StatsCommitmentRow,
+} from "./stats.js";
 import { mediationRoutes } from "./mediationRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
@@ -428,6 +438,25 @@ export interface BuildServerOptions {
   /** Overrides KYB env config and the anchor network layer (tests). */
   kybConfig?: KybConfig;
   kybDeps?: KybDeps;
+  /** Overrides how `GET /stats` computes its figures (tests); production reads Postgres and the chain. */
+  statsLoader?: () => Promise<ImpactStats>;
+}
+
+/** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
+async function loadImpactStats(): Promise<ImpactStats> {
+  const { rows } = await pool.query<StatsCommitmentRow>(STATS_COMMITMENTS_SQL);
+  const chain = await readChainStates(
+    rows.map((r) => r.contract_id),
+    (contractId) => getCommitment(contractId),
+  );
+  const durations = await pool.query<{ secs: number }>(PAYOUT_DURATIONS_SQL);
+  return computeImpactStats({
+    rows,
+    chain,
+    payoutDurationsSecs: durations.rows.map((r) => Number(r.secs)),
+    network: statsNetwork(networkPassphrase),
+    now: new Date(),
+  });
 }
 
 export async function buildServer(options: BuildServerOptions = {}) {
@@ -604,6 +633,14 @@ export async function buildServer(options: BuildServerOptions = {}) {
   });
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
+
+  // Public impact statistics (issue #577), recomputed at most once a day
+  // (src/stats.ts). Method: docs/impact-stats.md.
+  const impactStats = createStatsCache(options.statsLoader ?? loadImpactStats);
+  app.get("/stats", async (_req, reply) => {
+    const stats = await impactStats();
+    return reply.header("cache-control", "public, max-age=3600").send(stats);
+  });
 
   app.post<{
     Body: { draftId?: string; buyerAddress?: string; phoneNumber?: string; ttlMs?: number };
