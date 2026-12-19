@@ -205,7 +205,7 @@ export function submitTx(signedXdr: string, refreshContractId?: string, complete
 export interface MultisigProposal {
   id: string;
   contract_id: string;
-  method: "cancel" | "reassign_buyer" | "resolve_dispute";
+  method: "cancel" | "reassign_buyer" | "resolve_dispute" | "resolve_dispute_split";
   proposer_address: string;
   status: "pending" | "ready" | "completed";
   pending_entries: { address: string; entry_xdr: string }[];
@@ -351,4 +351,73 @@ export function getOracleConfig(contractId: string): Promise<{ config: OracleCon
  */
 export function getOracleRate(contractId: string): Promise<{ price: string; timestamp: string }> {
   return get<{ price: string; timestamp: string }>(`/commitments/${encodeURIComponent(contractId)}/oracle-rate`);
+}
+
+/** Mirrors api/src/mediationRoutes.ts's serialized entry (issue #582). */
+export interface MediationEntry {
+  id: string;
+  kind: "message" | "offer" | "system";
+  author: string | null;
+  /** Text, or for a system entry its event key: offer_accepted, offer_withdrawn or offer_superseded. */
+  body: string;
+  offerType: "resume" | "split" | null;
+  cooperativeBps: number | null;
+  status: "open" | "accepted" | "withdrawn" | "superseded" | null;
+  acceptedBy: string | null;
+  proposalId: string | null;
+  offerId: string | null;
+  createdAt: string;
+}
+
+export interface MediationThread {
+  disputed: boolean;
+  disputeDeadline: string | null;
+  entries: MediationEntry[];
+}
+
+/** A signed write: see src/mediation.ts for the text that is signed. */
+export interface SignedFields {
+  issuedAt: number;
+  signature: string;
+}
+
+export function getMediationThread(contractId: string): Promise<MediationThread> {
+  return get<MediationThread>(`/commitments/${encodeURIComponent(contractId)}/mediation`);
+}
+
+export function postMediationMessage(contractId: string, authorPublicKey: string, body: string, signed: SignedFields) {
+  return post<MediationEntry>(`/commitments/${encodeURIComponent(contractId)}/mediation/messages`, {
+    authorPublicKey,
+    body,
+    ...signed,
+  });
+}
+
+export function postMediationOffer(
+  contractId: string,
+  authorPublicKey: string,
+  offer: { offerType: "resume" | "split"; cooperativeBps: number | null; body: string },
+  signed: SignedFields,
+) {
+  return post<MediationEntry>(`/commitments/${encodeURIComponent(contractId)}/mediation/offers`, {
+    authorPublicKey,
+    offerType: offer.offerType,
+    ...(offer.offerType === "split" ? { cooperativeBps: offer.cooperativeBps } : {}),
+    body: offer.body,
+    ...signed,
+  });
+}
+
+export function acceptMediationOffer(contractId: string, offerId: string, accepterPublicKey: string, signed: SignedFields) {
+  return post<{ offer: MediationEntry; proposal: unknown }>(
+    `/commitments/${encodeURIComponent(contractId)}/mediation/offers/${encodeURIComponent(offerId)}/accept`,
+    { accepterPublicKey, ...signed },
+  );
+}
+
+export function withdrawMediationOffer(contractId: string, offerId: string, authorPublicKey: string, signed: SignedFields) {
+  return post<MediationEntry>(
+    `/commitments/${encodeURIComponent(contractId)}/mediation/offers/${encodeURIComponent(offerId)}/withdraw`,
+    { authorPublicKey, ...signed },
+  );
 }

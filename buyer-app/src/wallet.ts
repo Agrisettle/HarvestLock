@@ -97,3 +97,26 @@ export async function signAuthEntry(entryXdr: string, address: string): Promise<
   }
   return result.signedAuthEntry;
 }
+
+/**
+ * Signs a plain-text message (SEP-53) — used by the mediation thread
+ * (issue #582), where the API has no session and checks each message's
+ * author by its signature instead. Freighter shows the full text in its
+ * prompt, which is why the text names the contract, the action and its
+ * terms. Returns the signature base64-encoded, whichever response shape
+ * (v3 Buffer or v4 string) the installed extension sends back.
+ */
+export async function signMessage(message: string, address: string): Promise<string> {
+  const result = await withTimeout(
+    freighterApi.signMessage(message, { address, networkPassphrase: NETWORK_PASSPHRASE }),
+    60_000,
+    SIGNING_TIMEOUT_MESSAGE,
+  );
+  throwIfError(result.error);
+  const signed = result.signedMessage;
+  if (!signed) throw new Error("Freighter returned no signature");
+  if (typeof signed === "string") return signed;
+  let binary = "";
+  for (const byte of signed as Uint8Array) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}

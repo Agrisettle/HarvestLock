@@ -13,6 +13,7 @@ import { expectNoA11yViolations } from "../a11y";
 vi.mock("../wallet", () => ({
   signAuthEntry: vi.fn(),
   signTransactionXdr: vi.fn(),
+  signMessage: vi.fn(),
 }));
 
 const baseCommitment: CommitmentDetail = {
@@ -63,7 +64,15 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  // A disputed commitment also renders MediationThread (#582), which reads
+  // /mediation on its own schedule. Answer it here, outside each test's
+  // ordered queue, so it can't steal a response meant for something else.
+  // MediationThread.test.tsx covers the thread itself.
+  vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) =>
+    String(args[0]).endsWith("/mediation")
+      ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))
+      : (fetchMock as unknown as typeof fetch)(...args),
+  );
   vi.mocked(wallet.signAuthEntry).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
 });
