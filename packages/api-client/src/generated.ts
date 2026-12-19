@@ -1,0 +1,209 @@
+/* Auto-generated from api/openapi.yaml by scripts/generate-api-client.mjs. Do not edit by hand. */
+
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export interface ApiOperation {
+  operationId: string;
+  method: HttpMethod;
+  path: string;
+}
+
+export const API_OPERATIONS = [
+  {
+    "operationId": "getHealth",
+    "method": "GET",
+    "path": "/health"
+  },
+  {
+    "operationId": "getVersion",
+    "method": "GET",
+    "path": "/version"
+  },
+  {
+    "operationId": "getImpactStats",
+    "method": "GET",
+    "path": "/stats"
+  },
+  {
+    "operationId": "deployCommitment",
+    "method": "POST",
+    "path": "/commitments/deploy"
+  },
+  {
+    "operationId": "buildInitializeTransaction",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/initialize"
+  },
+  {
+    "operationId": "buildNoArgumentTransaction",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/{method}"
+  },
+  {
+    "operationId": "buildReassignBuyerTransaction",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/reassign-buyer"
+  },
+  {
+    "operationId": "buildConfirmDeliveryTransaction",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/confirm-delivery"
+  },
+  {
+    "operationId": "buildFlagDisputeTransaction",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/flag-dispute"
+  },
+  {
+    "operationId": "buildSetAllocationTransaction",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/set-allocation"
+  },
+  {
+    "operationId": "getAllocation",
+    "method": "GET",
+    "path": "/commitments/{contractId}/allocation"
+  },
+  {
+    "operationId": "getOracleConfig",
+    "method": "GET",
+    "path": "/commitments/{contractId}/oracle-config"
+  },
+  {
+    "operationId": "getOracleRate",
+    "method": "GET",
+    "path": "/commitments/{contractId}/oracle-rate"
+  },
+  {
+    "operationId": "eraseAllocationMember",
+    "method": "DELETE",
+    "path": "/allocation-members/{memberHash}"
+  },
+  {
+    "operationId": "proposeCancel",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/cancel/propose"
+  },
+  {
+    "operationId": "getCancelProposal",
+    "method": "GET",
+    "path": "/commitments/{contractId}/tx/cancel/propose"
+  },
+  {
+    "operationId": "proposeReassignBuyer",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/reassign-buyer/propose"
+  },
+  {
+    "operationId": "getReassignBuyerProposal",
+    "method": "GET",
+    "path": "/commitments/{contractId}/tx/reassign-buyer/propose"
+  },
+  {
+    "operationId": "proposeResolveDispute",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/resolve-dispute/propose"
+  },
+  {
+    "operationId": "getResolveDisputeProposal",
+    "method": "GET",
+    "path": "/commitments/{contractId}/tx/resolve-dispute/propose"
+  },
+  {
+    "operationId": "signProposalEntry",
+    "method": "POST",
+    "path": "/commitments/{contractId}/tx/propose/{proposalId}/sign"
+  },
+  {
+    "operationId": "submitTransaction",
+    "method": "POST",
+    "path": "/transactions/submit"
+  },
+  {
+    "operationId": "getMediationThread",
+    "method": "GET",
+    "path": "/commitments/{contractId}/mediation"
+  },
+  {
+    "operationId": "postMediationMessage",
+    "method": "POST",
+    "path": "/commitments/{contractId}/mediation/messages"
+  },
+  {
+    "operationId": "postMediationOffer",
+    "method": "POST",
+    "path": "/commitments/{contractId}/mediation/offers"
+  },
+  {
+    "operationId": "acceptMediationOffer",
+    "method": "POST",
+    "path": "/commitments/{contractId}/mediation/offers/{offerId}/accept"
+  },
+  {
+    "operationId": "withdrawMediationOffer",
+    "method": "POST",
+    "path": "/commitments/{contractId}/mediation/offers/{offerId}/withdraw"
+  },
+  {
+    "operationId": "getDisputeTimeline",
+    "method": "GET",
+    "path": "/commitments/{contractId}/evidence/timeline"
+  },
+  {
+    "operationId": "submitDisputeEvidence",
+    "method": "POST",
+    "path": "/commitments/{contractId}/evidence"
+  },
+  {
+    "operationId": "getDisputeEvidenceFile",
+    "method": "GET",
+    "path": "/commitments/{contractId}/evidence/{evidenceId}/file"
+  },
+  {
+    "operationId": "getTransactionStatus",
+    "method": "GET",
+    "path": "/transactions/{hash}"
+  },
+  {
+    "operationId": "getCommitment",
+    "method": "GET",
+    "path": "/commitments/{contractId}"
+  },
+  {
+    "operationId": "listCommitments",
+    "method": "GET",
+    "path": "/commitments"
+  },
+  {
+    "operationId": "getPartyStanding",
+    "method": "GET",
+    "path": "/parties/{address}/standing"
+  },
+  {
+    "operationId": "getCommitmentNotifications",
+    "method": "GET",
+    "path": "/commitments/{contractId}/notifications"
+  },
+  {
+    "operationId": "getKybConfig",
+    "method": "GET",
+    "path": "/kyb/config"
+  },
+  {
+    "operationId": "createKybChallenge",
+    "method": "POST",
+    "path": "/kyb/challenge"
+  },
+  {
+    "operationId": "verifyBuyerWithAnchor",
+    "method": "POST",
+    "path": "/kyb/verify"
+  },
+  {
+    "operationId": "getBuyerVerification",
+    "method": "GET",
+    "path": "/kyb/buyers/{address}"
+  }
+] as const satisfies readonly ApiOperation[];
+
+export type OperationId = (typeof API_OPERATIONS)[number]["operationId"];
