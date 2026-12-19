@@ -709,3 +709,132 @@ table.tranches th {
 main:focus {
   outline: none;
 }
+
+/* FX scenario simulator (issue #576). Same table look as the tranche schedule. */
+.fx-section {
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--void-line);
+  border-radius: 8px;
+}
+
+.fx-section h2 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+}
+
+.fx-section p {
+  margin: 0 0 8px;
+}
+
+.fx-note {
+  color: var(--bone-dim);
+  font-size: 0.85rem;
+}
+
+.fx-slider-label {
+  display: block;
+  margin: 10px 0 4px;
+  font-size: 0.85rem;
+}
+
+.fx-section input[type="range"] {
+  width: 100%;
+  max-width: 420px;
+  accent-color: var(--gold);
+}
+
+.fx-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+table.fx-scenarios {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  margin-bottom: 10px;
+}
+
+table.fx-scenarios caption {
+  text-align: left;
+  color: var(--bone-faint);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding-bottom: 8px;
+}
+
+table.fx-scenarios th,
+table.fx-scenarios td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--void-line);
+}
+
+table.fx-scenarios thead th {
+  color: var(--bone-faint);
+  font-weight: 500;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+table.fx-scenarios tr[aria-current="true"] {
+  font-weight: 600;
+}
+
+/* Weather and planting-calendar context (issue #578). */
+.season-section {
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--void-line);
+  border-radius: 8px;
+}
+
+.season-section h2 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+}
+
+.season-section h3 {
+  margin: 12px 0 6px;
+  font-size: 0.85rem;
+}
+
+.season-section p {
+  margin: 0 0 8px;
+}
+
+.season-note {
+  color: var(--bone-dim);
+  font-size: 0.85rem;
+}
+
+.season-note a {
+  color: var(--gold-bright);
+}
+
+.season-pickers {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  margin: 10px 0 12px;
+  max-width: 520px;
+}
+
+.season-pickers select {
+  font: inherit;
+  padding: 6px 8px;
+  background: var(--void);
+  color: var(--bone);
+  border: 1px solid var(--void-line-strong);
+  border-radius: 6px;
+}
+
+.season-warning {
+  padding: 8px 10px;
+  border-left: 3px solid var(--gold);
+  background: var(--void-raised);
+}

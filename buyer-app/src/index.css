@@ -733,3 +733,36 @@ table.tranches tbody th {
 main:focus {
   outline: none;
 }
+
+/* FX scenario simulator (issue #576). */
+.fx-simulator {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--void-line);
+}
+
+.fx-simulator h3 {
+  margin: 0 0 6px;
+  font-size: 0.85rem;
+}
+
+.fx-slider-label {
+  display: block;
+  margin: 10px 0 4px;
+  font-size: 0.85rem;
+}
+
+.fx-simulator input[type="range"] {
+  width: 100%;
+  max-width: 420px;
+}
+
+.fx-scenarios caption {
+  caption-side: top;
+  text-align: left;
+  padding-bottom: 4px;
+}
+
+.fx-scenarios tr[aria-current="true"] {
+  font-weight: 600;
+}

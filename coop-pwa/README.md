@@ -173,6 +173,40 @@ IndexedDB via `fake-indexeddb`, plus 2 new `App.test.tsx` scenarios
 (queues on a network failure, then a successful retry clears it) —
 same fetch-mocking conventions as every other write action here.
 
+**FX scenario simulator** (`src/components/FxScenarioSection.tsx`,
+`src/fxEstimate.ts`, issue #576): for an oracle-priced commitment, shows
+what the cooperative and the buyer each get if the price asset (e.g. the
+naira) moves before settlement: fixed rows for no move and ±10/30/50%,
+plus a slider from -90% to +200%. It reads the commitment's own
+`GET .../oracle-config` and the live `GET .../oracle-rate`, and says so
+plainly when there is no live quote. Under PRD §4.2 option (b) the
+cooperative is owed `denominated_amount` in the price asset whatever the
+rate does; the simulator makes visible that the buyer tops up, or is
+refunded, the difference against the escrowed `total_amount`.
+`src/fxEstimate.ts` is a copy of buyer-app's module (same conversion as
+the contract's `resolve_fx_shortfall`), and `src/fxEstimate.test.ts`
+fails if the two copies ever differ, until shared packages (#584) remove
+the copy. Not modelled, because the API doesn't expose them: an agreed
+FX collar, a floor price, and tranches already reclaimed; the copy says
+so.
+
+**Weather and planting calendar** (`src/components/SeasonContextSection.tsx`,
+`src/cropCalendar.ts`, `src/forecast.ts`, issue #578): commitments record
+no crop or location, so the cooperative picks a growing zone and a crop
+(saved per commitment in `localStorage`, on that device only). The
+section then shows the crop's typical planting and harvest months, a
+warning when the delivery deadline falls in the crop's lean period (the
+months before its main harvest, when stocks are lowest), and a 16-day
+rainfall outlook from Open-Meteo. The outlook is cached on every
+successful read and shown from the cache offline, labelled with when it
+was saved and flagged if it is over a day old; the calendar and the
+warning need no network at all. Only the zone's representative point
+(Kano, Abuja or Ibadan) is sent to Open-Meteo, never a farm's or a
+member's location. `vercel.json`'s `/coop` CSP allows
+`https://api.open-meteo.com` for this. Data sources, licences and how to
+replace the indicative calendar are in
+[`docs/crop-calendar.md`](../docs/crop-calendar.md).
+
 **Deferred, per `TASKS.md`**:
 - Phone-based auth (PRD §4.6) — needs the API's identity/session model decided first. Freighter is a stand-in, not this.
 - Allocation-ledger / per-member display — the API side is done (`api/HANDOFF.md`), nothing built for this frontend yet.
