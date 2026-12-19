@@ -23,3 +23,24 @@ test("a platform credential provisions a testnet cooperative in under two minute
     await expect(field).toHaveValue(address);
   } finally { await session.send("WebAuthn.removeVirtualAuthenticator",{authenticatorId}); }
 });
+
+test("buyer passkey smart wallet provisions and persists across reload", async ({ page, browserName }) => {
+  test.skip(!LIVE || !process.env.VITE_PASSKEY_SPONSOR || browserName !== "chromium",
+    "Requires Chromium, E2E_LIVE=1 and a configured testnet sponsor");
+  test.setTimeout(120_000);
+  const session = await page.context().newCDPSession(page);
+  await session.send("WebAuthn.enable");
+  const { authenticatorId } = await session.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  try {
+    await page.goto(APP_ORIGINS["buyer-app"]);
+    await page.getByRole("button", { name: "Create passkey smart wallet" }).click();
+    await expect(page.locator(".wallet-address")).toBeVisible({ timeout: 100_000 });
+    const { credentials } = await session.send("WebAuthn.getCredentials", { authenticatorId });
+    expect(credentials).toHaveLength(1);
+    await page.reload();
+    await expect(page.locator(".wallet-address")).toBeVisible();
+  } finally { await session.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId }); }
+});
