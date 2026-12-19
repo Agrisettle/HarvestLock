@@ -26,15 +26,34 @@ import {
 } from "./notifications.js";
 import { smsProviderFromEnv, type SmsProvider } from "./sms/provider.js";
 import {
+  checkVerifiedBuyersKybStatus,
   kybConfigFromEnv,
   createKybChallenge,
   verifyBuyerWithAnchor,
+  getBuyerKybNotifications,
   getBuyerVerification,
+  handleSep12Webhook,
   requireKybVerified,
   defaultKybDeps,
   type KybConfig,
   type KybDeps,
 } from "./kyb.js";
+import {
+  formatWithholdingReportCsv,
+  generateWithholdingReport,
+  recordWithholdingPayment,
+  type RecordWithholdingInput,
+} from "./withholdingTax.js";
+import {
+  bookDeliverySlot,
+  getWarehouseCalendar,
+  setWarehouseCapacity,
+} from "./warehouseBookings.js";
+import {
+  getLotRegradeHistory,
+  getRegradeNotifications,
+  regradeLot,
+} from "./lotRegrades.js";
 import { networkPassphrase } from "./stellar/rpc.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
@@ -1420,6 +1439,105 @@ export async function buildServer(options: BuildServerOptions = {}) {
   app.get<{ Params: { address: string } }>("/kyb/buyers/:address", async (req) => {
     requireValidPublicKey(req.params.address, "address");
     return getBuyerVerification(kyb, req.params.address);
+  });
+
+  app.get<{ Params: { address: string } }>("/kyb/buyers/:address/notifications", async (req) => {
+    requireValidPublicKey(req.params.address, "address");
+    return getBuyerKybNotifications(req.params.address);
+  });
+
+  app.post<{ Params: { anchorDomain: string }; Body: Record<string, unknown> }>(
+    "/kyb/webhook/:anchorDomain",
+    async (req) => handleSep12Webhook(kyb, req.params.anchorDomain, req.body ?? {}),
+  );
+
+  app.post("/kyb/recheck", async () => checkVerifiedBuyersKybStatus(kyb, kybDeps));
+
+  // ---- Withholding tax report for buyers (#618) ----
+  app.post<{ Body: RecordWithholdingInput }>("/reports/withholding-tax/payments", async (req, reply) => {
+    const entry = await recordWithholdingPayment(req.body);
+    return reply.code(201).send(entry);
+  });
+
+  app.get<{
+    Params: { buyerAddress: string };
+    Querystring: { from?: string; to?: string; format?: string };
+  }>("/reports/withholding-tax/:buyerAddress", async (req, reply) => {
+    const report = await generateWithholdingReport({
+      buyerAddress: req.params.buyerAddress,
+      from: req.query.from ?? null,
+      to: req.query.to ?? null,
+    });
+    if (req.query.format === "csv") {
+      return reply
+        .header("Content-Type", "text/csv; charset=utf-8")
+        .header("Content-Disposition", 'attachment; filename="withholding-tax-report.csv"')
+        .send(formatWithholdingReportCsv(report));
+    }
+    return report;
+  });
+
+  // ---- Warehouse capacity calendar and booking (#619) ----
+  app.put<{
+    Params: { warehouseId: string };
+    Body: { day: string; capacityKg: number };
+  }>("/warehouses/:warehouseId/capacity", async (req) => {
+    return setWarehouseCapacity({
+      warehouseId: req.params.warehouseId,
+      day: req.body.day,
+      capacityKg: req.body.capacityKg,
+    });
+  });
+
+  app.post<{
+    Params: { warehouseId: string };
+    Body: { day: string; slotTime: string; cooperativeAddress: string; contractId: string; quantityKg: number };
+  }>("/warehouses/:warehouseId/bookings", async (req, reply) => {
+    const result = await bookDeliverySlot({
+      warehouseId: req.params.warehouseId,
+      ...req.body,
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{
+    Params: { warehouseId: string };
+    Querystring: { from: string; to: string };
+  }>("/warehouses/:warehouseId/calendar", async (req) => {
+    return getWarehouseCalendar({
+      warehouseId: req.params.warehouseId,
+      from: req.query.from,
+      to: req.query.to,
+    });
+  });
+
+  // ---- Lot storage quality loss and re-grading (#620) ----
+  app.post<{
+    Params: { lotId: string };
+    Body: {
+      contractId: string;
+      previousGrade: string;
+      newGrade: string;
+      reason: string;
+      evidenceUrl: string;
+      assessedBy: string;
+      buyerAddress: string;
+      cooperativeAddress: string;
+    };
+  }>("/lots/:lotId/regrade", async (req, reply) => {
+    const result = await regradeLot({
+      lotId: req.params.lotId,
+      ...req.body,
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{ Params: { lotId: string } }>("/lots/:lotId/regrades", async (req) => {
+    return getLotRegradeHistory(req.params.lotId);
+  });
+
+  app.get<{ Params: { address: string } }>("/parties/:address/regrade-notifications", async (req) => {
+    return getRegradeNotifications(req.params.address);
   });
 
   app.get<{ Params: { address: string } }>("/parties/:address/standing", async (req) => {
