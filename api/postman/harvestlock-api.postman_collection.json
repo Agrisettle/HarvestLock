@@ -1730,6 +1730,151 @@
                     }
                 }
             ]
+        },
+        {
+            "name": "Mediation",
+            "description": "Structured mediation before arbitration (issue #582). Every write is signed with the party's wallet (SEP-53); see docs/mediation.md for the exact text to sign.",
+            "item": [
+                {
+                    "name": "Get mediation thread",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "mediation"
+                            ]
+                        },
+                        "description": "The current dispute's messages, offers and system events; empty when not Disputed."
+                    }
+                },
+                {
+                    "name": "Post a message",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation/messages",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "mediation",
+                                "messages"
+                            ]
+                        },
+                        "description": "A signed message from the buyer, cooperative or warehouse operator.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"authorPublicKey\": \"{{buyerPublicKey}}\",\n  \"body\": \"\\u2026\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Make a settlement offer",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation/offers",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "mediation",
+                                "offers"
+                            ]
+                        },
+                        "description": "offerType resume (resolve_dispute) or split (resolve_dispute_split with cooperativeBps).",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"authorPublicKey\": \"{{cooperativePublicKey}}\",\n  \"offerType\": \"split\",\n  \"cooperativeBps\": 9200,\n  \"body\": \"Accept grade B at 92%\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Accept an offer",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation/offers/{{offerId}}/accept",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "mediation",
+                                "offers",
+                                "{{offerId}}",
+                                "accept"
+                            ]
+                        },
+                        "description": "Stages the offer's multi-party proposal; sign it through the usual propose/sign/finalize flow.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"accepterPublicKey\": \"{{buyerPublicKey}}\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Withdraw an offer",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation/offers/{{offerId}}/withdraw",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "mediation",
+                                "offers",
+                                "{{offerId}}",
+                                "withdraw"
+                            ]
+                        },
+                        "description": "Author only, while the offer is open.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"authorPublicKey\": \"{{cooperativePublicKey}}\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+                        }
+                    }
+                }
+            ]
         }
     ],
     "variable": [

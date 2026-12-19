@@ -290,6 +290,20 @@ oracle, an asset the oracle doesn't quote, or a quote older than
 404 if the commitment's contract was never initialized), not a
 quietly-wrong number and not an opaque 500.
 
+**Mediation thread** (`src/mediation.ts`, `src/mediationRoutes.ts`,
+`src/db/mediation.ts`, migration `010_mediation.sql`, issue #582): while
+a commitment is `Disputed`, `GET/POST /commitments/:contractId/mediation…`
+hold a per-dispute thread of messages and settlement offers. Every write
+is SEP-53-signed by the party. Accepting an offer stages `resolve_dispute`
+(resume) or `resolve_dispute_split(cooperative_bps)` (split) as a
+multi-party proposal through the same propose/sign/finalize machinery as
+the existing dispute routes. `GET .../tx/resolve-dispute/propose` now also
+returns an active `resolve_dispute_split` proposal. The flow, the exact
+signed text and what isn't built yet are in
+[`../docs/mediation.md`](../docs/mediation.md). `test/mediation.test.ts`
+needs Postgres (like `server.test.ts`) and fakes the chain at the module
+boundary.
+
 **`settle`'s payout math genuinely consumes this now.** PRD §4.2 names
 three different options for who bears FX risk between lock-in and
 settlement; option (b) — buyer tops up or is refunded at settlement —

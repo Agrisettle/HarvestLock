@@ -36,6 +36,7 @@ import {
   type KybDeps,
 } from "./kyb.js";
 import { networkPassphrase } from "./stellar/rpc.js";
+import { mediationRoutes } from "./mediationRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -1143,7 +1144,13 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId/tx/resolve-dispute/propose", async (req) => {
     requireValidContractId(req.params.contractId);
-    const proposal = await findActiveProposal(req.params.contractId, "resolve_dispute");
+    // Also answers with a `resolve_dispute_split` proposal (staged by
+    // accepting a split offer in mediation, issue #582), so each app's
+    // existing dispute section can sign and finalize either kind; the
+    // proposal's `method` says which it is.
+    const proposal =
+      (await findActiveProposal(req.params.contractId, "resolve_dispute")) ??
+      (await findActiveProposal(req.params.contractId, "resolve_dispute_split"));
     return { proposal: proposal ? serializeProposal(proposal) : null };
   });
 
@@ -1307,6 +1314,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
    * twice (or from two tabs) at once. Terminal rows are answered from
    * Postgres without touching the chain again.
    */
+  // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
+  await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);
     const hash = req.params.hash.toLowerCase();
