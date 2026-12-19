@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DisputeSection } from "./DisputeSection";
+import { disputeActionsFor, noActions } from "../testActions";
 import type { CommitmentDetail } from "../api";
 import * as wallet from "../wallet";
 import { expectNoA11yViolations } from "../a11y";
@@ -71,14 +72,14 @@ beforeEach(() => {
 describe("DisputeSection", () => {
   it("renders nothing when no wallet is connected", () => {
     const { container } = render(
-      <DisputeSection commitment={baseCommitment} contractId="CXXX" walletAddress={null} onDisputeChanged={vi.fn()} />,
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)} commitment={baseCommitment} contractId="CXXX" walletAddress={null} onDisputeChanged={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
   it("renders nothing for a connected wallet that isn't a party to the commitment", () => {
     const { container } = render(
-      <DisputeSection
+      <DisputeSection actions={noActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress="GSOMEONE_UNRELATEDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
@@ -91,14 +92,14 @@ describe("DisputeSection", () => {
   it("renders nothing while Draft -- flag_dispute()'s reachable range starts at Locked", () => {
     const draft = { ...baseCommitment, status: "Draft" };
     const { container } = render(
-      <DisputeSection commitment={draft} contractId="CXXX" walletAddress={baseCommitment.buyer} onDisputeChanged={vi.fn()} />,
+      <DisputeSection actions={disputeActionsFor(draft.status)} commitment={draft} contractId="CXXX" walletAddress={baseCommitment.buyer} onDisputeChanged={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
   it("shows the flag button for the warehouse operator too, not just buyer/cooperative", async () => {
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.warehouse_operator}
@@ -111,7 +112,7 @@ describe("DisputeSection", () => {
   it("reaches the dispute action in one Tab press", async () => {
     const user = userEvent.setup();
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.buyer}
@@ -131,7 +132,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -154,7 +155,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.buyer}
@@ -186,7 +187,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     const { container } = render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(disputed.status)}
         commitment={disputed}
         contractId="CXXX"
         walletAddress={baseCommitment.warehouse_operator}
@@ -236,7 +237,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(disputed.status)}
         commitment={disputed}
         contractId="CXXX"
         walletAddress={baseCommitment.buyer}
@@ -271,7 +272,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     const { container } = render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(disputed.status)}
         commitment={disputed}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}

@@ -1963,6 +1963,327 @@
                     }
                 }
             ]
+        },
+        {
+            "name": "Cooperative invites",
+            "description": "Invite a cooperative to a commitment draft by link or SMS (issues #641-#643 follow-up).",
+            "item": [
+                {
+                    "name": "Create invite",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/invites",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "invites"
+                            ]
+                        },
+                        "description": "Creates an invite for a draft. The token in the response is the link's capability.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"draftId\": \"{{draftId}}\",\n  \"buyerAddress\": \"{{buyer}}\",\n  \"phoneNumber\": \"+2348000000001\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const body = pm.response.json();",
+                                    "if (body.token) pm.collectionVariables.set(\"inviteToken\", body.token);"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Get invite",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/invites/{{inviteToken}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "invites",
+                                "{{inviteToken}}"
+                            ]
+                        },
+                        "description": "Public view of an invite. Never returns the invitee's phone number. 404 if unknown, 410 if expired or used."
+                    }
+                },
+                {
+                    "name": "Accept invite",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/invites/{{inviteToken}}/accept",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "invites",
+                                "{{inviteToken}}",
+                                "accept"
+                            ]
+                        },
+                        "description": "The invited cooperative accepts and is attached to the draft.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"cooperativeAddress\": \"{{cooperative}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Available actions, calendar and drafts (issues #605-#608)",
+            "description": "What a wallet may do now (#607), per-party deadline calendar feeds (#608) and server-side wizard drafts (#605).",
+            "item": [
+                {
+                    "name": "Get available actions",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/commitments/{{contractId}}/available-actions?party={{buyer}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "commitments",
+                                "{{contractId}}",
+                                "available-actions"
+                            ],
+                            "query": [
+                                {
+                                    "key": "party",
+                                    "value": "{{buyer}}"
+                                }
+                            ]
+                        },
+                        "description": "Which actions the given party may take on this commitment right now, each with a plain-language reason when it may not. `source` is `contract` when the contract answered and `api-fallback` when the API's reference rules did."
+                    }
+                },
+                {
+                    "name": "Create calendar feed",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/calendar-feeds",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "calendar-feeds"
+                            ]
+                        },
+                        "description": "Creates a revocable, unguessable calendar feed URL token for a party's on-chain deadlines.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"party\": \"{{buyer}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const body = pm.response.json();",
+                                    "if (body.token) pm.collectionVariables.set(\"calendarToken\", body.token);"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Revoke calendar feed",
+                    "request": {
+                        "method": "DELETE",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/calendar-feeds/{{calendarToken}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "calendar-feeds",
+                                "{{calendarToken}}"
+                            ]
+                        },
+                        "description": "Revokes the feed token; the feed URL stops working."
+                    }
+                },
+                {
+                    "name": "Get calendar feed (.ics)",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/calendar/{{calendarToken}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "calendar",
+                                "{{calendarToken}}"
+                            ]
+                        },
+                        "description": "The iCalendar feed itself. Deadlines are public chain data; the token only keeps the URL unguessable and revocable."
+                    }
+                },
+                {
+                    "name": "Create draft",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/drafts",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "drafts"
+                            ]
+                        },
+                        "description": "Saves a commitment-wizard draft. The returned id is the capability to read, update or delete it.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"owner\": \"{{buyer}}\",\n  \"data\": {}\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const body = pm.response.json();",
+                                    "if (body.id) pm.collectionVariables.set(\"draftId\", body.id);"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Get draft",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/drafts/{{draftId}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "drafts",
+                                "{{draftId}}"
+                            ]
+                        },
+                        "description": "Reads a saved draft by id."
+                    }
+                },
+                {
+                    "name": "Update draft",
+                    "request": {
+                        "method": "PUT",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/drafts/{{draftId}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "drafts",
+                                "{{draftId}}"
+                            ]
+                        },
+                        "description": "Replaces a draft's data.",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"data\": {}\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Delete draft",
+                    "request": {
+                        "method": "DELETE",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/drafts/{{draftId}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "drafts",
+                                "{{draftId}}"
+                            ]
+                        },
+                        "description": "Deletes a draft."
+                    }
+                }
+            ]
         }
     ],
     "variable": [
@@ -2045,6 +2366,21 @@
             "key": "signedKybChallengeXdr",
             "value": "",
             "description": "Paste the wallet-signed SEP-10 challenge here before Verify buyer with anchor."
+        },
+        {
+            "key": "inviteToken",
+            "value": "",
+            "description": "Set automatically by Create invite."
+        },
+        {
+            "key": "draftId",
+            "value": "",
+            "description": "Set automatically by Create draft."
+        },
+        {
+            "key": "calendarToken",
+            "value": "",
+            "description": "Set automatically by Create calendar feed."
         }
     ]
 }

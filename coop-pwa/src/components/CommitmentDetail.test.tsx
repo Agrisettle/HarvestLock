@@ -1,9 +1,23 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CommitmentDetail } from "./CommitmentDetail";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { expectNoA11yViolations } from "../a11y";
+import type { ActionsState } from "../availableActions";
+import { ready } from "../testActions";
+
+// The component asks the API what the wallet may do (issue #607). These
+// tests are about rendering, so the answer is injected per test instead of
+// going through fetch; the default is "nothing allowed".
+const actionState = vi.hoisted(() => ({ current: { state: "idle" } as ActionsState }));
+vi.mock("../availableActions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../availableActions")>()),
+  useAvailableActions: () => actionState.current,
+}));
+beforeEach(() => {
+  actionState.current = ready([]);
+});
 
 const baseCommitment: CommitmentDetailType = {
   status: "Locked",
@@ -117,6 +131,7 @@ describe("CommitmentDetail's claim action", () => {
   });
 
   it("offers Claim for an open, unclaimed, unexpired tranche when connected as the cooperative", async () => {
+    actionState.current = ready(["claim_advance_1"]);
     const futureDeadline = String(Math.floor(Date.now() / 1000) + 3600);
     const commitment = { ...baseCommitment, advance1_deadline: futureDeadline };
     const { container } = render(
@@ -172,6 +187,7 @@ describe("CommitmentDetail's claim action", () => {
   });
 
   it("calls onClaim(1) when Advance 1's Claim button is clicked", async () => {
+    actionState.current = ready(["claim_advance_1"]);
     const futureDeadline = String(Math.floor(Date.now() / 1000) + 3600);
     const commitment = { ...baseCommitment, advance1_deadline: futureDeadline };
     const onClaim = vi.fn();
@@ -190,6 +206,7 @@ describe("CommitmentDetail's claim action", () => {
   });
 
   it("shows 'Claiming…' and disables the button for the tranche being claimed", () => {
+    actionState.current = ready(["claim_advance_1"]);
     const futureDeadline = String(Math.floor(Date.now() / 1000) + 3600);
     const commitment = { ...baseCommitment, advance1_deadline: futureDeadline };
     render(
@@ -221,6 +238,7 @@ describe("CommitmentDetail's claim action", () => {
 
 describe("CommitmentDetail's claim buttons for a screen reader (#82)", () => {
   it("says which advance each button claims when both are open", async () => {
+    actionState.current = ready(["claim_advance_1", "claim_advance_2"]);
     const open = String(Math.floor(Date.now() / 1000) + 3600);
     const onClaim = vi.fn();
     const user = userEvent.setup();
@@ -254,14 +272,18 @@ describe("CommitmentDetail's keyboard focus around a claim (#81)", () => {
   );
 
   it("moves focus to the tranche table when the claimed button goes away", () => {
+    actionState.current = ready(["claim_advance_1"]);
     const { rerender } = render(detail());
     screen.getByRole("button", { name: "Claim" }).focus();
     rerender(detail({ claimingTranche: 1 }));
+    // Once claimed, the API stops offering the claim, so the button goes away.
+    actionState.current = ready([]);
     rerender(detail({ commitment: { ...claimable, advance1_claimed: true } }));
     expect(screen.getByRole("region", { name: "Tranche schedule" })).toHaveFocus();
   });
 
   it("leaves focus alone when the user has moved on while the claim ran", () => {
+    actionState.current = ready(["claim_advance_1"]);
     const { rerender } = render(detail());
     screen.getByRole("button", { name: "Claim" }).focus();
     rerender(detail({ claimingTranche: 1 }));

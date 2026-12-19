@@ -8,21 +8,8 @@ import {
   signMultisigProposal,
   submitTx,
 } from "../api";
+import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
-
-/** Mirrors lib.rs's flag_dispute() reachable-state range — Locked through Delivered, never Draft (nothing escrowed yet to freeze) and never a terminal status. */
-const DISPUTABLE_STATUSES = new Set([
-  "Locked",
-  "Advance1Released",
-  "CheckpointPassed",
-  "Advance2Released",
-  "ReadyForDelivery",
-  "Delivered",
-]);
-
-function isParty(commitment: CommitmentDetailType, address: string): boolean {
-  return address === commitment.buyer || address === commitment.cooperative || address === commitment.warehouse_operator;
-}
 
 /**
  * PRD's must-have "dispute flagging with defined escalation"
@@ -58,12 +45,14 @@ function isParty(commitment: CommitmentDetailType, address: string): boolean {
  * not a shared package.
  */
 export function DisputeSection({
-  commitment,
+  actions,
   contractId,
   walletAddress,
   onDisputeChanged,
 }: {
-  commitment: CommitmentDetailType;
+  /** Kept so callers pass the same props as the other sections; what the wallet may do comes from `actions`. */
+  commitment?: CommitmentDetailType;
+  actions: AvailableActions | null;
   contractId: string;
   walletAddress: string | null;
   onDisputeChanged: () => void;
@@ -73,8 +62,8 @@ export function DisputeSection({
   const [error, setError] = useState<string | null>(null);
   const [justApproved, setJustApproved] = useState(false);
 
-  const disputed = commitment.status === "Disputed";
-  const disputable = DISPUTABLE_STATUSES.has(commitment.status);
+  const disputed = actions?.resolve_dispute.allowed ?? false;
+  const disputable = actions?.flag_dispute.allowed ?? false;
 
   const refresh = useCallback(() => {
     if (!disputed) {
@@ -98,7 +87,7 @@ export function DisputeSection({
     return () => clearInterval(id);
   }, [proposal?.status, refresh]);
 
-  if (!walletAddress || !isParty(commitment, walletAddress)) return null;
+  if (!walletAddress) return null;
   if (!disputed && !disputable) return null;
 
   function handleFlag() {

@@ -6,6 +6,8 @@ import {
   scValToNative,
   rpc,
   Account,
+  Address,
+  xdr,
 } from "@stellar/stellar-sdk";
 import { server, networkPassphrase } from "./rpc.js";
 import { withRetry } from "./retry.js";
@@ -45,8 +47,9 @@ export function clearReadCache(): void {
   inFlight.clear();
 }
 
-async function simulateRead(contractId: string, method: string): Promise<unknown> {
-  const key = `${contractId}:${method}`;
+async function simulateRead(contractId: string, method: string, args: xdr.ScVal[] = []): Promise<unknown> {
+  // Args are part of the cache key: available_actions(party) differs per party.
+  const key = `${contractId}:${method}:${args.map((a) => a.toXDR("base64")).join(",")}`;
   const now = Date.now();
   const cached = readCache.get(key);
   if (READ_CACHE_TTL_MS > 0 && cached && cached.expiresAt > now) {
@@ -63,7 +66,7 @@ async function simulateRead(contractId: string, method: string): Promise<unknown
     const contract = new Contract(contractId);
 
     const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase })
-      .addOperation(contract.call(method))
+      .addOperation(contract.call(method, ...args))
       .setTimeout(30)
       .build();
 
@@ -154,6 +157,18 @@ function unwrapStatus(value: unknown): string {
 export async function getStatus(contractId: string): Promise<string> {
   const result = await simulateRead(contractId, "get_status");
   return unwrapStatus(result);
+}
+
+/**
+ * Calls the contract's `available_actions(party)` read, if the deployed
+ * contract has it. NOTE: the contract lives in a separate repo
+ * (HarvestLock-Contracts) and this repo carries no record of that method or
+ * of its return shape, so callers must treat any failure (missing function,
+ * unexpected shape) as "not supported" and fall back; see
+ * ../availableActions.ts. The raw value is returned unparsed.
+ */
+export async function getAvailableActionsRaw(contractId: string, party: string): Promise<unknown> {
+  return simulateRead(contractId, "available_actions", [new Address(party).toScVal()]);
 }
 
 /** Mirrors the contract's `get_commitment` — the full struct. */

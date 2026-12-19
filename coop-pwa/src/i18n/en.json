@@ -34,6 +34,20 @@
   "invite.acceptFailedStatus": "Failed to accept ({status})",
   "invite.acceptFailed": "Failed to accept invite",
 
+  "actions.whyHeading": "Why are some actions unavailable?",
+  "actions.loadFailed": "Could not check which actions are available, so action buttons are hidden: {message}",
+  "actions.label.lock": "Lock deposit",
+  "actions.label.settle": "Settle",
+  "actions.label.cancel": "Cancel the commitment",
+  "actions.label.reassign_buyer": "Reassign the buyer",
+  "actions.label.flag_dispute": "Flag a dispute",
+  "actions.label.resolve_dispute": "Resolve the dispute",
+  "actions.label.set_allocation": "Set the member allocation",
+  "actions.label.claim_advance_1": "Claim advance 1",
+  "actions.label.claim_advance_2": "Claim advance 2",
+  "actions.label.mark_checkpoint": "Mark the mid-season checkpoint",
+  "actions.label.confirm_delivery": "Confirm delivery",
+
   "common.percent": "{value}%",
 
   "language.label": "Language",
