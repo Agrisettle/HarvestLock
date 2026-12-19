@@ -2,6 +2,7 @@ import Fastify, { type FastifyBaseLogger } from "fastify";
 import cors from "@fastify/cors";
 import { bucket, identity, budget, WindowStore, onExceeded } from "./limits.js";
 import { registerSponsor } from "./stellar/coopSponsor.js";
+import { registerPayoutRoutes } from "./payouts/routes.js";
 import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
@@ -668,6 +669,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // Per-route limit, far below the global one: every call spends real XLM
   // from the deployer, which also pays for every read simulation.
   registerSponsor(app);
+  registerPayoutRoutes(app);
   const deployRateLimit = {
     max: Number(process.env.DEPLOY_RATE_LIMIT_MAX ?? 5),
     timeWindow: Number(process.env.DEPLOY_RATE_LIMIT_WINDOW_MS ?? 10 * 60_000),

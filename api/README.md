@@ -904,3 +904,33 @@ which the live end-to-end test caught as a failed assertion, not a crash.
   of real usage.
 See `../TASKS.md` for the full, current backlog and `../HANDOFF.md` for
 project-wide state.
+
+## Member payouts
+
+`SDP_MODE` is `off`, `sandbox` or `live` (see `.env.example`). `live` is a stub
+until the SDP client (#517) is merged: the API refuses to boot with it.
+
+| Route | Who |
+|---|---|
+| `GET /commitments/:contractId/payouts` | cooperative, operator |
+| `POST /commitments/:contractId/payouts` `{tranche, amount}` | operator |
+| `POST /payouts/:payoutId/phone` `{phoneNumber}` | cooperative, operator |
+| `POST /payouts/:payoutId/resend` | cooperative, operator |
+| `POST /payouts/:payoutId/cash` and `/return` `{reason}` | cooperative, operator |
+| `GET /commitments/:contractId/reconciliation` | cooperative, operator |
+
+The operator sends `x-operator-key`. A cooperative (a `G...` account) signs
+`HarvestLock:payouts:<contractId>:<ms timestamp>` with SEP-53 and sends
+`x-timestamp` and `x-signature`.
+
+Two scheduled commands do the work; neither is scheduled by `render.yaml`:
+
+- `npm run payouts -- run` (every few minutes): send, poll, retry after 1 h, 6 h
+  and 24 h, remind unclaimed members every 2 days, escalate.
+- `npm run payouts -- reconcile` (daily): compare chain, provider and records,
+  store a report and exit non-zero with an `ALERT` line on any mismatch.
+
+Payout states: `pending`, `paid`, `failed`, `unclaimed`, `reissued`, `returned`,
+`paid_cash`. Every move is written to `payout_transitions`. Escalation flags the
+payout on the board and logs it; no message is sent to the lead. The reminder SMS
+is English only and has not had the translation review the other templates had.

@@ -102,4 +102,4 @@ jobs:
         run: npm run migrate
 
       - name: test (server.test.ts + reputation.test.ts + retry.test.ts -- no Stellar network calls)
-        run: npx vitest run test/server.test.ts test/reputation.test.ts test/retry.test.ts
+        run: npx vitest run test/server.test.ts test/reputation.test.ts test/retry.test.ts test/payouts.test.ts
