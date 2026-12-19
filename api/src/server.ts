@@ -9,6 +9,7 @@ import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
+import { registerAdminRoutes } from "./admin/routes.js";
 import { StrKey, Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   clearReadCache,
@@ -727,7 +728,36 @@ export async function buildServer(options: BuildServerOptions = {}) {
     },
   );
 
-  // Deploys a fresh, uninitialized contract instance (deployer-paid — no
+  const LEGACY_UNVERSIONED_PREFIXES = [
+    "/commitments",
+    "/transactions",
+    "/allocation-members",
+    "/kyb",
+    "/parties",
+  ];
+  const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
+
+  app.addHook("onRequest", async (req, reply) => {
+    const rawUrl = req.url;
+    const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+    if (
+      !pathOnly.startsWith("/v1/") &&
+      pathOnly !== "/v1" &&
+      LEGACY_UNVERSIONED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))
+    ) {
+      const target = `/v1${rawUrl}`;
+      reply
+        .header("Deprecation", "true")
+        .header("Sunset", API_SUNSET_DATE)
+        .header("Link", `<${target}>; rel="successor-version"`)
+        .redirect(target, 308);
+      return reply;
+    }
+  });
+
+  app.register(
+    async (app) => {
+      // Deploys a fresh, uninitialized contract instance (deployer-paid — no
   // party auth required for a bare deploy). The caller still has to drive
   // /tx/initialize + /transactions/submit to actually bring it to life.
   //
@@ -1741,6 +1771,11 @@ export async function buildServer(options: BuildServerOptions = {}) {
       }
     );
   });
+    },
+    { prefix: "/v1" },
+  );
+
+  registerAdminRoutes(app);
 
   app.addHook("onClose", async () => {
     await pool.end();

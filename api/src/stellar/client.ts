@@ -10,6 +10,9 @@ import {
 import { server, networkPassphrase } from "./rpc.js";
 import { withRetry } from "./retry.js";
 import { ConfigurationError, contractErrorFromSimulation } from "../errors.js";
+import { decodeCommitmentView, type Commitment } from "./commitmentDecoder.js";
+
+export type { Commitment };
 
 /**
  * Every read in this module works by *simulating* a contract invocation —
@@ -99,44 +102,6 @@ async function simulateRead(contractId: string, method: string): Promise<unknown
   }
 }
 
-export interface Commitment {
-  buyer: string;
-  cooperative: string;
-  warehouse_operator: string;
-  token: string;
-  total_amount: bigint;
-  advance1_bps: number;
-  advance2_bps: number;
-  claim_window_secs: bigint;
-  remainder_window_secs: bigint;
-  status: string;
-  created_at: bigint;
-  delivery_deadline: bigint;
-  advance1_deadline: bigint;
-  advance1_claimed: boolean;
-  advance1_expired: boolean;
-  advance2_deadline: bigint;
-  advance2_claimed: boolean;
-  advance2_expired: boolean;
-  remainder_deadline: bigint;
-  remainder_funded: boolean;
-  contracted_quantity: number;
-  grade_price_bps: number[];
-  delivered_quantity: number;
-  grade_index: number;
-  settlement_bps: number;
-  fx_resolved: boolean;
-  fx_adjusted_total: bigint;
-  fx_shortfall_amount: bigint;
-  fx_shortfall_funded: boolean;
-  fx_shortfall_deadline: bigint;
-  // The status to restore once a dispute resolves — "Draft" (an
-  // otherwise-impossible value here, see lib.rs's doc comment) whenever
-  // `status` isn't "Disputed".
-  dispute_pre_status: string;
-  dispute_deadline: bigint;
-}
-
 /**
  * `Status` has no payload on any variant, so scValToNative resolves it to a
  * one-element array (e.g. `['Draft']`), not a bare string — verified
@@ -156,14 +121,10 @@ export async function getStatus(contractId: string): Promise<string> {
   return unwrapStatus(result);
 }
 
-/** Mirrors the contract's `get_commitment` — the full struct. */
+/** Mirrors the contract's `get_commitment` — the full struct, decoded by schema_version. */
 export async function getCommitment(contractId: string): Promise<Commitment> {
-  const result = (await simulateRead(contractId, "get_commitment")) as Commitment;
-  return {
-    ...result,
-    status: unwrapStatus(result.status),
-    dispute_pre_status: unwrapStatus(result.dispute_pre_status),
-  };
+  const result = await simulateRead(contractId, "get_commitment");
+  return decodeCommitmentView(result);
 }
 
 export interface OracleConfig {
