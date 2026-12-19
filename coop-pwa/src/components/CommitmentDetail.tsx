@@ -1,3 +1,5 @@
+import { actionsOf, useAvailableActions } from "../availableActions";
+import { ActionReasons } from "./ActionReasons";
 import { useEffect, useId, useMemo, useRef } from "react";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { StatusBadge } from "./StatusBadge";
@@ -43,24 +45,6 @@ function formatDuration(secs: string, t: Translate, tPlural: TranslatePlural): s
   return t("duration.raw", { seconds: secs });
 }
 
-/**
- * Whether `claim_advance_N` is actually worth offering right now — checked
- * client-side so the UI doesn't invite a transaction the contract will
- * just reject. Mirrors lib.rs's claim_tranche guards: window opened
- * (deadline != 0), not already claimed or expired, and not past the
- * deadline (the contract's real clock is on-chain at submit time, so this
- * is a UX nicety, not the actual enforcement — a claim submitted right at
- * the boundary can still legitimately fail server-side; that's fine, the
- * contract is the source of truth, this just avoids the *obviously*
- * doomed case).
- */
-function canClaim(deadline: string, claimed: boolean, expired: boolean): boolean {
-  if (claimed || expired) return false;
-  const deadlineMs = Number(deadline) * 1000;
-  if (deadline === "0" || Number.isNaN(deadlineMs)) return false;
-  return deadlineMs > Date.now();
-}
-
 export function CommitmentDetail({
   commitment,
   contractId,
@@ -83,6 +67,8 @@ export function CommitmentDetail({
   onDisputeChanged: () => void;
 }) {
   const { t, tPlural, intlLocale } = useI18n();
+  const actionsState = useAvailableActions(contractId, walletAddress, commitment);
+  const actions = actionsOf(actionsState);
   const deadlineFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat(intlLocale, {
@@ -134,20 +120,22 @@ export function CommitmentDetail({
         <AddressChip address={contractId} className="contract-id" />
       </div>
 
-      <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} onCancelled={onCancelled} />
+      <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} onCancelled={onCancelled} />
       <ReassignBuyerSection
         commitment={commitment}
         contractId={contractId}
         walletAddress={walletAddress}
+        actions={actions}
         onReassigned={onReassigned}
       />
       <DisputeSection
         commitment={commitment}
         contractId={contractId}
         walletAddress={walletAddress}
+        actions={actions}
         onDisputeChanged={onDisputeChanged}
       />
-      <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
+      <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} />
       {isCooperative && <PayoutBoard key={contractId} contractId={contractId} walletAddress={walletAddress} />}
 
       <dl className="party-grid">
@@ -189,6 +177,7 @@ export function CommitmentDetail({
       <SeasonContextSection commitment={commitment} contractId={contractId} />
 
       {claimError && <div className="error-banner" role="alert">{claimError}</div>}
+      <ActionReasons state={actionsState} names={["claim_advance_1", "claim_advance_2", "cancel", "reassign_buyer", "flag_dispute", "set_allocation"]} />
 
       <div ref={tranchesRef} className="tranches-scroll" role="region" aria-label={t("detail.trancheSchedule")} tabIndex={0}>
         <table className="tranches">
@@ -209,7 +198,7 @@ export function CommitmentDetail({
               <td>{claimState(commitment.advance1_claimed, commitment.advance1_expired, t)}</td>
               {isCooperative && (
                 <td>
-                  {canClaim(commitment.advance1_deadline, commitment.advance1_claimed, commitment.advance1_expired) && (
+                  {actions?.claim_advance_1.allowed && (
                     <button
                       type="button"
                       className="claim-button"
@@ -231,7 +220,7 @@ export function CommitmentDetail({
               <td>{claimState(commitment.advance2_claimed, commitment.advance2_expired, t)}</td>
               {isCooperative && (
                 <td>
-                  {canClaim(commitment.advance2_deadline, commitment.advance2_claimed, commitment.advance2_expired) && (
+                  {actions?.claim_advance_2.allowed && (
                     <button
                       type="button"
                       className="claim-button"

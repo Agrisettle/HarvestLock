@@ -207,7 +207,7 @@ describe("server (HTTP layer)", () => {
       // which throws a plain Error with no status code -- Fastify's
       // default handling of that is 500, which is wrong for what's
       // unambiguously bad client input, not a server fault.
-      const res = await app.inject({ method: "GET", url: "/commitments/not-a-real-contract-id" });
+      const res = await app.inject({ method: "GET", url: "/v1/commitments/not-a-real-contract-id" });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/not a valid contract ID/);
     },
@@ -224,14 +224,14 @@ describe("server (HTTP layer)", () => {
       // rejected it with "invalid input syntax for type bigint" → 500.
       // buyer-app and coop-pwa call this route with no query string at
       // all, so that was their production list view broken.
-      const bare = await app.inject({ method: "GET", url: "/commitments" });
+      const bare = await app.inject({ method: "GET", url: "/v1/commitments" });
       expect(bare.statusCode).toBe(200);
       expect(Array.isArray(bare.json())).toBe(true);
 
       // Garbage values fall back to the same defaults instead of 500ing.
       const garbage = await app.inject({
         method: "GET",
-        url: "/commitments?limit=abc&offset=-1",
+        url: "/v1/commitments?limit=abc&offset=-1",
       });
       expect(garbage.statusCode).toBe(200);
       expect(Array.isArray(garbage.json())).toBe(true);
@@ -239,7 +239,7 @@ describe("server (HTTP layer)", () => {
       // Valid pagination still applies: limit=1 returns at most 1 row.
       const limited = await app.inject({
         method: "GET",
-        url: "/commitments?limit=1&offset=0",
+        url: "/v1/commitments?limit=1&offset=0",
       });
       expect(limited.statusCode).toBe(200);
       expect(limited.json().length).toBeLessThanOrEqual(1);
@@ -316,7 +316,7 @@ describe("server (HTTP layer)", () => {
       try {
         const res = await app.inject({
           method: "GET",
-          url: "/commitments?limit=1000000&offset=0",
+          url: "/v1/commitments?limit=1000000&offset=0",
         });
         expect(res.statusCode).toBe(200);
         const rows = res.json() as { contract_id: string }[];
@@ -411,7 +411,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/transactions/submit",
+        url: "/v1/transactions/submit",
         payload: { xdr: "AAAA", refreshContractId: "not-a-real-contract-id" },
       });
       expect(res.statusCode).toBe(400);
@@ -986,7 +986,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/confirm-delivery",
+        url: "/v1/commitments/not-a-real-contract-id/tx/confirm-delivery",
         payload: { deliveredQuantity: 500, gradeIndex: 0, sourcePublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1028,7 +1028,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/flag-dispute",
+        url: "/v1/commitments/not-a-real-contract-id/tx/flag-dispute",
         payload: { flagger: FAKE_PUBLIC_KEY, sourcePublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1163,7 +1163,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/set-allocation",
+        url: "/v1/commitments/not-a-real-contract-id/tx/set-allocation",
         payload: { members: [{ phoneNumber: "+2348012345678", shareBps: 5_000 }], sourcePublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1175,7 +1175,7 @@ describe("server (HTTP layer)", () => {
   it(
     "rejects a malformed contract ID on GET .../allocation before touching the network",
     async () => {
-      const res = await app.inject({ method: "GET", url: "/commitments/not-a-real-contract-id/allocation" });
+      const res = await app.inject({ method: "GET", url: "/v1/commitments/not-a-real-contract-id/allocation" });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/not a valid contract ID/);
     },
@@ -1189,7 +1189,7 @@ describe("server (HTTP layer)", () => {
     { label: "initialize window", method: "POST", url: `/commitments/${FAKE_CONTRACT_ID}/tx/initialize`, payload: { totalAmount: "1000000000", claimWindowSecs: "1", sourcePublicKey: FAKE_PUBLIC_KEY } },
     { label: "initialize amount", method: "POST", url: `/commitments/${FAKE_CONTRACT_ID}/tx/initialize`, payload: { totalAmount: "abc", sourcePublicKey: FAKE_PUBLIC_KEY } },
     { label: "set-allocation members", method: "POST", url: `/commitments/${FAKE_CONTRACT_ID}/tx/set-allocation`, payload: { members: [], sourcePublicKey: FAKE_PUBLIC_KEY } },
-    { label: "erasure memberHash", method: "DELETE", url: "/allocation-members/not-a-real-hash", payload: undefined },
+    { label: "erasure memberHash", method: "DELETE", url: "/v1/allocation-members/not-a-real-hash", payload: undefined },
   ] as const)("returns the {statusCode, error, message} envelope for $label", async ({ method, url, payload }) => {
     const res = await app.inject({ method, url, payload });
     expect(res.statusCode).toBe(400);
@@ -1203,7 +1203,7 @@ describe("server (HTTP layer)", () => {
   it(
     "rejects a malformed memberHash on the erasure endpoint",
     async () => {
-      const res = await app.inject({ method: "DELETE", url: "/allocation-members/not-a-real-hash" });
+      const res = await app.inject({ method: "DELETE", url: "/v1/allocation-members/not-a-real-hash" });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/64-character hex string/);
     },
@@ -1395,7 +1395,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/cancel/propose",
+        url: "/v1/commitments/not-a-real-contract-id/tx/cancel/propose",
         payload: { proposerPublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1433,7 +1433,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/reassign-buyer/propose",
+        url: "/v1/commitments/not-a-real-contract-id/tx/reassign-buyer/propose",
         payload: { proposerPublicKey: FAKE_PUBLIC_KEY, newBuyer: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1485,7 +1485,7 @@ describe("server (HTTP layer)", () => {
     async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/not-a-real-contract-id/tx/resolve-dispute/propose",
+        url: "/v1/commitments/not-a-real-contract-id/tx/resolve-dispute/propose",
         payload: { proposerPublicKey: FAKE_PUBLIC_KEY },
       });
       expect(res.statusCode).toBe(400);
@@ -1669,7 +1669,7 @@ describe("server (HTTP layer)", () => {
       async () => {
         const res = await app.inject({
           method: "POST",
-          url: "/commitments/not-a-real-contract-id/tx/initialize",
+          url: "/v1/commitments/not-a-real-contract-id/tx/initialize",
           payload: validInitializeBody(),
         });
         expect(res.statusCode).toBe(400);
@@ -1738,7 +1738,7 @@ describe("server (HTTP layer)", () => {
         // parser's — asserted here so the whole #201 group is covered.
         const res = await app.inject({
           method: "POST",
-          url: "/commitments/deploy",
+          url: "/v1/commitments/deploy",
           payload: "{ not json",
           headers: { "content-type": "application/json" },
         });
@@ -2106,7 +2106,7 @@ describe("pending submissions (issue #405)", () => {
     try {
       const submitted = await app.inject({
         method: "POST",
-        url: "/transactions/submit",
+        url: "/v1/transactions/submit",
         payload: {
           xdr: "AAAA",
           completeProposalId: proposalId,
@@ -2188,7 +2188,7 @@ describe("pending submissions (issue #405)", () => {
     try {
       const submitted = await app.inject({
         method: "POST",
-        url: "/transactions/submit",
+        url: "/v1/transactions/submit",
         payload: {
           xdr: "AAAA",
           completeProposalId: proposalId,
@@ -2225,7 +2225,7 @@ describe("pending submissions (issue #405)", () => {
   }, 15_000);
 
   it("rejects a malformed hash with 400 and an untracked hash with 404", async () => {
-    const malformed = await app.inject({ method: "GET", url: "/transactions/not-a-hash" });
+    const malformed = await app.inject({ method: "GET", url: "/v1/transactions/not-a-hash" });
     expect(malformed.statusCode).toBe(400);
     expect(malformed.json().message).toMatch(/64 hexadecimal/);
 
@@ -2397,7 +2397,7 @@ describe("POST /commitments/deploy protection", () => {
   it("returns 503 without submitting anything when the deployer is below the balance floor", async () => {
     stubBalance(1n);
     const send = vi.spyOn(rpcServer, "sendTransaction");
-    const res = await deployApp.inject({ method: "POST", url: "/commitments/deploy" });
+    const res = await deployApp.inject({ method: "POST", url: "/v1/commitments/deploy" });
     expect(res.statusCode).toBe(503);
     expect(send).not.toHaveBeenCalled();
   });
@@ -2406,9 +2406,372 @@ describe("POST /commitments/deploy protection", () => {
     stubBalance(1n);
     const statuses: number[] = [];
     for (let i = 0; i < 4; i++) {
-      statuses.push((await deployApp.inject({ method: "POST", url: "/commitments/deploy" })).statusCode);
+      statuses.push((await deployApp.inject({ method: "POST", url: "/v1/commitments/deploy" })).statusCode);
     }
     // One request was already spent by the 503 test above (same IP bucket).
     expect(statuses).toEqual([503, 503, 429, 429]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issues #605-#608: wizard drafts, outcome vectors' API side, available
+// actions and the per-party calendar feed. Appended here (not a new file)
+// because CI's api workflow lists its test files explicitly.
+// ---------------------------------------------------------------------------
+
+import {
+  ACTION_NAMES,
+  deriveAvailableActions,
+  parseContractActions,
+  resolveAvailableActions,
+} from "../src/availableActions.js";
+import { buildIcs, deadlineEvents, escapeText, foldLine } from "../src/calendar.js";
+import { hashToken } from "../src/db/calendarFeeds.js";
+import { redactSecretPaths } from "../src/server.js";
+
+const PARTY_BUYER = "GAJLI2MLTLHYPF4H2SCHQ7TJI6XHMHKIG6N5ZHONSTCKK4SWMGLDNLI5";
+const PARTY_COOP = Keypair.random().publicKey();
+const PARTY_WH = Keypair.random().publicKey();
+const STRANGER = Keypair.random().publicKey();
+
+function parties(status: string) {
+  return { status, buyer: PARTY_BUYER, cooperative: PARTY_COOP, warehouse_operator: PARTY_WH };
+}
+
+describe("available actions: reference fallback (#607)", () => {
+  const allowedFor = (status: string, party: string) =>
+    ACTION_NAMES.filter((n) => deriveAvailableActions(parties(status), party, 0)[n].allowed);
+
+  it("gives every unavailable action a plain-language reason, and no reason to available ones", () => {
+    for (const status of ["Draft", "Locked", "Delivered", "Disputed", "Settled", "Cancelled"]) {
+      for (const party of [PARTY_BUYER, PARTY_COOP, PARTY_WH, STRANGER]) {
+        const actions = deriveAvailableActions(parties(status), party, 0);
+        for (const n of ACTION_NAMES) {
+          if (actions[n].allowed) expect(actions[n].reason).toBeNull();
+          else expect(actions[n].reason).toMatch(/\S{3,}/);
+        }
+      }
+    }
+  });
+
+  it("Draft: only the buyer locks, only the cooperative sets the allocation", () => {
+    expect(allowedFor("Draft", PARTY_BUYER)).toEqual(["lock", "cancel", "reassign_buyer"]);
+    expect(allowedFor("Draft", PARTY_COOP)).toEqual(["cancel", "reassign_buyer", "set_allocation"]);
+    expect(allowedFor("Draft", STRANGER)).toEqual([]);
+  });
+
+  it("status edges: cancel/reassign end at ReadyForDelivery, dispute starts at Locked and ends at Delivered", () => {
+    expect(allowedFor("ReadyForDelivery", PARTY_BUYER)).toEqual(["cancel", "reassign_buyer", "flag_dispute"]);
+    expect(allowedFor("Delivered", PARTY_BUYER)).toEqual(["settle", "flag_dispute"]);
+    expect(allowedFor("Locked", PARTY_BUYER)).toEqual(["cancel", "reassign_buyer", "flag_dispute"]);
+    expect(deriveAvailableActions(parties("Draft"), PARTY_BUYER, 0).flag_dispute.reason).toMatch(/nothing is escrowed/i);
+  });
+
+  it("settle is permissionless once Delivered, even for a stranger", () => {
+    expect(allowedFor("Delivered", STRANGER)).toEqual(["settle"]);
+  });
+
+  it("Disputed: parties can resolve; terminal statuses offer nothing", () => {
+    expect(allowedFor("Disputed", PARTY_WH)).toEqual(["resolve_dispute"]);
+    for (const s of ["Settled", "Cancelled", "Defaulted", "Forfeited"]) expect(allowedFor(s, PARTY_BUYER)).toEqual([]);
+  });
+
+  it("parseContractActions accepts name lists and objects, rejects unknown shapes", () => {
+    const a = parseContractActions(["lock", ["settle"], { action: "cancel", allowed: false, reason: "too late" }]);
+    expect(a?.lock.allowed).toBe(true);
+    expect(a?.settle.allowed).toBe(true);
+    expect(a?.cancel).toEqual({ allowed: false, reason: "too late" });
+    expect(a?.flag_dispute.allowed).toBe(false);
+    expect(parseContractActions("nope")).toBeNull();
+    expect(parseContractActions(["mystery_action"])).toBeNull();
+    expect(parseContractActions([42])).toBeNull();
+  });
+
+  it("resolveAvailableActions prefers the contract and falls back when the call fails or is unparseable", async () => {
+    const getCommitmentDep = async () => fakeCommitment({ status: "Draft", buyer: PARTY_BUYER });
+    const viaContract = await resolveAvailableActions(FAKE_CONTRACT_ID, PARTY_BUYER, {
+      getCommitment: getCommitmentDep,
+      getRaw: async () => ["lock"],
+    });
+    expect(viaContract.source).toBe("contract");
+    expect(viaContract.actions.lock.allowed).toBe(true);
+    expect(viaContract.actions.cancel.allowed).toBe(false);
+
+    for (const getRaw of [async () => { throw new Error("no such function"); }, async () => ({ weird: true })]) {
+      const r = await resolveAvailableActions(FAKE_CONTRACT_ID, PARTY_BUYER, { getCommitment: getCommitmentDep, getRaw });
+      expect(r.source).toBe("api-fallback");
+      expect(r.actions.lock.allowed).toBe(true);
+    }
+  });
+});
+
+describe("GET /commitments/:id/available-actions (#607)", () => {
+  it("answers from the fallback when the contract has no available_actions", async () => {
+    const c = vi.spyOn(clientModule, "getCommitment").mockResolvedValue(fakeCommitment({ status: "Delivered" }));
+    const raw = vi.spyOn(clientModule, "getAvailableActionsRaw").mockRejectedValue(new Error("function not found"));
+    try {
+      const res = await app.inject({
+        method: "GET",
+        url: `/commitments/${FAKE_CONTRACT_ID}/available-actions?party=${FAKE_PUBLIC_KEY}`,
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.source).toBe("api-fallback");
+      expect(body.status).toBe("Delivered");
+      expect(body.actions.settle.allowed).toBe(true);
+      expect(body.actions.lock.allowed).toBe(false);
+    } finally {
+      c.mockRestore();
+      raw.mockRestore();
+    }
+  });
+
+  it("rejects a missing or malformed party and a bad contract id with 400", async () => {
+    for (const url of [
+      `/commitments/${FAKE_CONTRACT_ID}/available-actions`,
+      `/commitments/${FAKE_CONTRACT_ID}/available-actions?party=nope`,
+      `/commitments/not-a-contract/available-actions?party=${FAKE_PUBLIC_KEY}`,
+    ]) {
+      expect((await app.inject({ method: "GET", url })).statusCode).toBe(400);
+    }
+  });
+});
+
+describe("ICS output (#608)", () => {
+  const ev = (over = {}) => ({
+    uid: "abc-delivery@harvestlock",
+    start: 1_800_000_000,
+    summary: "Deadline, with; special \\ chars",
+    description: "Line one\nLine two",
+    sequence: 0,
+    stamp: 1_790_000_000,
+    ...over,
+  });
+
+  /** Structural RFC 5545 checks (no ICS parser dependency is available offline). */
+  function assertValidIcs(text: string) {
+    expect(text.endsWith("\r\n")).toBe(true);
+    expect(text.replace(/\r\n/g, "")).not.toMatch(/[\r\n]/);
+    const physical = text.split("\r\n").slice(0, -1);
+    for (const line of physical) {
+      expect(Buffer.byteLength(line, "utf8")).toBeLessThanOrEqual(75);
+    }
+    const logical: string[] = [];
+    for (const line of physical) {
+      if (line.startsWith(" ")) logical[logical.length - 1] += line.slice(1);
+      else logical.push(line);
+    }
+    expect(logical[0]).toBe("BEGIN:VCALENDAR");
+    expect(logical[logical.length - 1]).toBe("END:VCALENDAR");
+    expect(logical).toContain("VERSION:2.0");
+    expect(logical.some((l) => l.startsWith("PRODID:"))).toBe(true);
+    const stack: string[] = [];
+    for (const l of logical) {
+      if (l.startsWith("BEGIN:")) stack.push(l.slice(6));
+      else if (l.startsWith("END:")) expect(stack.pop()).toBe(l.slice(4));
+    }
+    expect(stack).toEqual([]);
+    const vevents = text.split("BEGIN:VEVENT").slice(1);
+    for (const v of vevents) {
+      for (const need of ["UID:", "DTSTAMP:", "DTSTART:", "SUMMARY:", "SEQUENCE:"]) expect(v).toContain(need);
+      expect(v).toMatch(/DTSTART:\d{8}T\d{6}Z/);
+    }
+    return logical;
+  }
+
+  it("escapes, folds and terminates lines per RFC 5545", () => {
+    expect(escapeText("a,b;c\\d\ne")).toBe("a\\,b\;c\\\\d\\ne");
+    const long = "DESCRIPTION:" + "é".repeat(120);
+    const folded = foldLine(long).split("\r\n");
+    expect(folded.length).toBeGreaterThan(1);
+    for (const f of folded) expect(Buffer.byteLength(f, "utf8")).toBeLessThanOrEqual(75);
+    expect(folded.slice(1).every((f) => f.startsWith(" "))).toBe(true);
+    expect(folded.map((f, i) => (i ? f.slice(1) : f)).join("")).toBe(long);
+    assertValidIcs(buildIcs("HarvestLock, deadlines", [ev(), ev({ uid: "x@y", description: "é".repeat(200) })]));
+  });
+
+  it("emits CANCELLED events with a higher SEQUENCE and no alarm", () => {
+    const text = buildIcs("x", [ev({ cancelled: true, sequence: 3 })]);
+    assertValidIcs(text);
+    expect(text).toContain("STATUS:CANCELLED");
+    expect(text).toContain("SEQUENCE:3");
+    expect(text).not.toContain("BEGIN:VALARM");
+  });
+
+  it("deadlineEvents lists only open deadlines and no free-text party data", () => {
+    const open = fakeCommitment({
+      status: "Locked",
+      advance1_deadline: 100n,
+      advance2_deadline: 200n,
+      remainder_deadline: 300n,
+      delivery_deadline: 400n,
+    });
+    expect(deadlineEvents(FAKE_CONTRACT_ID, open).map((e) => e.uid.split("-").slice(1).join("-"))).toEqual([
+      "advance1@harvestlock",
+      "advance2@harvestlock",
+      "remainder@harvestlock",
+      "delivery@harvestlock",
+    ]);
+    const done = fakeCommitment({
+      status: "ReadyForDelivery",
+      advance1_deadline: 100n,
+      advance1_claimed: true,
+      advance2_deadline: 200n,
+      advance2_expired: true,
+      remainder_deadline: 300n,
+      remainder_funded: true,
+      delivery_deadline: 400n,
+    });
+    expect(deadlineEvents(FAKE_CONTRACT_ID, done).map((e) => e.uid)).toEqual([`${FAKE_CONTRACT_ID}-delivery@harvestlock`]);
+    expect(deadlineEvents(FAKE_CONTRACT_ID, fakeCommitment({ status: "Settled", delivery_deadline: 1n }))).toEqual([]);
+    const text = JSON.stringify(deadlineEvents(FAKE_CONTRACT_ID, open));
+    expect(text).not.toContain(FAKE_PUBLIC_KEY);
+  });
+
+  it("redacts feed tokens from logged URLs", () => {
+    expect(redactSecretPaths("/calendar/abcDEF123_-.ics?x=1")).toBe("/calendar/[redacted]?x=1");
+    expect(redactSecretPaths("/calendar-feeds/abcDEF123")).toBe("/calendar-feeds/[redacted]");
+    expect(redactSecretPaths("/commitments")).toBe("/commitments");
+  });
+});
+
+describe("calendar feed routes (#608)", () => {
+  const owner = Keypair.random().publicKey();
+  const contractId = `CFEED${randomBytes(4).toString("hex")}`;
+
+  beforeAll(async () => {
+    await pool.query(
+      `INSERT INTO commitments (contract_id, buyer_address, cooperative_address, warehouse_address, token_address,
+         total_amount, advance1_bps, advance2_bps, claim_window_secs, status)
+       VALUES ($1, $2, 'GCOOP', 'GWH', 'GTOK', 1000, 1500, 2000, 3600, 'Locked')`,
+      [contractId, owner],
+    );
+  });
+  afterAll(async () => {
+    await pool.query("DELETE FROM commitments WHERE contract_id = $1", [contractId]);
+    await pool.query("DELETE FROM calendar_feeds WHERE party = $1", [owner]);
+  });
+
+  it("creates a feed, stores only a hash, serves ICS, bumps SEQUENCE on a moved deadline, cancels resolved ones, and revokes", async () => {
+    const create = await app.inject({ method: "POST", url: "/calendar-feeds", payload: { party: owner } });
+    expect(create.statusCode).toBe(201);
+    const { token, url } = create.json();
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(url.endsWith(`/calendar/${token}.ics`)).toBe(true);
+
+    const stored = await pool.query("SELECT token_hash FROM calendar_feeds WHERE party = $1", [owner]);
+    expect(stored.rows[0].token_hash).toBe(hashToken(token));
+    expect(JSON.stringify(stored.rows)).not.toContain(token);
+
+    const spy = vi.spyOn(clientModule, "getCommitment");
+    try {
+      spy.mockResolvedValue(fakeCommitment({ status: "Locked", delivery_deadline: 1_900_000_000n }));
+      const first = await app.inject({ method: "GET", url: `/calendar/${token}.ics` });
+      expect(first.statusCode).toBe(200);
+      expect(first.headers["content-type"]).toContain("text/calendar");
+      expect(first.body).toContain("SEQUENCE:0");
+      expect(first.body).toContain(`UID:${contractId}-delivery@harvestlock`);
+      expect(first.body).not.toContain(FAKE_PUBLIC_KEY);
+
+      spy.mockResolvedValue(fakeCommitment({ status: "Locked", delivery_deadline: 1_900_100_000n }));
+      const moved = await app.inject({ method: "GET", url: `/calendar/${token}.ics` });
+      expect(moved.body).toContain("SEQUENCE:1");
+      expect(moved.body).toContain("STATUS:CONFIRMED");
+
+      spy.mockResolvedValue(fakeCommitment({ status: "Settled" }));
+      const settled = await app.inject({ method: "GET", url: `/calendar/${token}.ics` });
+      expect(settled.body).toContain("STATUS:CANCELLED");
+      expect(settled.body).toContain("SEQUENCE:2");
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await app.inject({ method: "DELETE", url: `/calendar-feeds/${token}` })).statusCode).toBe(204);
+    expect((await app.inject({ method: "GET", url: `/calendar/${token}.ics` })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: `/calendar-feeds/${token}` })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/calendar/does-not-exist.ics" })).statusCode).toBe(404);
+  });
+
+  it("rejects an invalid party and caps active feeds per party", async () => {
+    expect((await app.inject({ method: "POST", url: "/calendar-feeds", payload: { party: "nope" } })).statusCode).toBe(400);
+    const capParty = Keypair.random().publicKey();
+    try {
+      const codes: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        codes.push((await app.inject({ method: "POST", url: "/calendar-feeds", payload: { party: capParty } })).statusCode);
+      }
+      expect(codes).toEqual([201, 201, 201, 201, 201, 400]);
+    } finally {
+      await pool.query("DELETE FROM calendar_feeds WHERE party = $1", [capParty]);
+    }
+  });
+});
+
+describe("wizard drafts (#605)", () => {
+  const owner = Keypair.random().publicKey();
+  afterAll(async () => {
+    await pool.query("DELETE FROM commitment_drafts WHERE owner = $1", [owner]);
+  });
+
+  it("creates, reads, updates and deletes a draft by its random id", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/drafts",
+      payload: { owner, data: { step: 2, template: "maize", totalAmount: "100", fxConversionEnabled: false } },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id } = created.json();
+
+    const got = await app.inject({ method: "GET", url: `/drafts/${id}` });
+    expect(got.statusCode).toBe(200);
+    expect(got.json().data).toMatchObject({ template: "maize", step: 2 });
+
+    const put = await app.inject({ method: "PUT", url: `/drafts/${id}`, payload: { data: { step: 3, template: "soy" } } });
+    expect(put.statusCode).toBe(204);
+    expect((await app.inject({ method: "GET", url: `/drafts/${id}` })).json().data).toEqual({ step: 3, template: "soy" });
+
+    expect((await app.inject({ method: "DELETE", url: `/drafts/${id}` })).statusCode).toBe(204);
+    expect((await app.inject({ method: "GET", url: `/drafts/${id}` })).statusCode).toBe(404);
+  });
+
+  it("rejects unknown fields, nested values, oversized values, bad ids and bad owners", async () => {
+    const post = (data: unknown, o = owner) => app.inject({ method: "POST", url: "/drafts", payload: { owner: o, data } });
+    expect((await post({ evil: "x" })).statusCode).toBe(400);
+    expect((await post({ template: { a: 1 } })).statusCode).toBe(400);
+    expect((await post({ template: "x".repeat(501) })).statusCode).toBe(400);
+    expect((await post("string")).statusCode).toBe(400);
+    expect((await post({ step: 1 }, "nope")).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: "/drafts/not-a-uuid" })).statusCode).toBe(400);
+    expect((await app.inject({ method: "PUT", url: "/drafts/00000000-0000-4000-8000-000000000000", payload: { data: { step: 1 } } })).statusCode).toBe(404);
+  });
+});
+
+describe("available actions: deadline and state edges (#607)", () => {
+  const base = { ...parties("Locked"), advance1_deadline: 1_000n, advance1_claimed: false, advance1_expired: false };
+  const claim1 = (over: Record<string, unknown>, now: number) =>
+    deriveAvailableActions({ ...base, ...over } as never, PARTY_COOP, now).claim_advance_1;
+
+  it("claim window: open one second before the deadline, closed at the deadline and after", () => {
+    expect(claim1({}, 999).allowed).toBe(true);
+    expect(claim1({}, 1_000)).toEqual({ allowed: false, reason: expect.stringMatching(/closed/) });
+    expect(claim1({}, 1_001).allowed).toBe(false);
+  });
+
+  it("claim window: not opened (deadline 0), already claimed, expired and frozen states each say why", () => {
+    expect(claim1({ advance1_deadline: 0n }, 10).reason).toMatch(/not opened/);
+    expect(claim1({ advance1_claimed: true }, 10).reason).toMatch(/already been claimed/);
+    expect(claim1({ advance1_expired: true }, 10).reason).toMatch(/expired/);
+    for (const status of ["Disputed", "Cancelled", "Settled"]) {
+      expect(claim1({ status }, 10).reason).toContain(status);
+    }
+  });
+
+  it("checkpoint only after advance 1; delivery only when ReadyForDelivery and the remainder is funded", () => {
+    const at = (status: string, extra = {}) => deriveAvailableActions({ ...parties(status), ...extra } as never, PARTY_WH, 0);
+    expect(at("Advance1Released").mark_checkpoint.allowed).toBe(true);
+    expect(at("Locked").mark_checkpoint.allowed).toBe(false);
+    expect(at("ReadyForDelivery", { remainder_funded: false }).confirm_delivery.reason).toMatch(/remainder/);
+    expect(at("ReadyForDelivery", { remainder_funded: true }).confirm_delivery.allowed).toBe(true);
+    expect(at("Delivered", { remainder_funded: true }).confirm_delivery.allowed).toBe(false);
   });
 });

@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import App from "./App";
 import type { CommitmentDetail, CommitmentSummary } from "./api";
 import * as wallet from "./wallet";
+import type { ActionName } from "./availableActions";
+import { withAvailableActions } from "./testActions";
 
 // Mocked at the module boundary -- see coop-pwa's identical App.test.tsx
 // comment for why (no real Freighter extension exists in this
@@ -97,22 +99,30 @@ function jsonResponse(body: unknown, ok = true) {
   } as Response;
 }
 
+// What the API would say the connected wallet may do; tests override it.
+let allowedActions: ActionName[] = [];
 let fetchMock: Mock<typeof fetch>;
 
 beforeEach(() => {
+  allowedActions = ["lock"];
   fetchMock = vi.fn<typeof fetch>();
   // FxEstimateSection reads /oracle-config for every detail it shows.
   // These tests are all plain deals (no oracle), so answer that one route
   // here, outside the ordered mockResolvedValueOnce queue each test builds;
   // otherwise it would steal a response meant for something else.
   // FxEstimateSection.test.tsx covers the oracle-configured paths.
-  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
-    String(url).endsWith("/oracle-config")
-      ? Promise.resolve(jsonResponse({ config: null }))
-      : // MediationThread (#582) reads /mediation for a disputed commitment, same reasoning.
-        String(url).endsWith("/mediation")
-        ? Promise.resolve(jsonResponse({ disputed: false, disputeDeadline: null, entries: [] }))
-        : fetchMock(url, init),
+  vi.stubGlobal(
+    "fetch",
+    withAvailableActions(
+      (url: RequestInfo | URL, init?: RequestInit) =>
+        String(url).endsWith("/oracle-config")
+          ? Promise.resolve(jsonResponse({ config: null }))
+          : // MediationThread (#582) reads /mediation for a disputed commitment, same reasoning.
+            String(url).endsWith("/mediation")
+            ? Promise.resolve(jsonResponse({ disputed: false, disputeDeadline: null, entries: [] }))
+            : fetchMock(url, init),
+      () => allowedActions,
+    ),
   );
   vi.mocked(wallet.connectWallet).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
@@ -220,6 +230,7 @@ describe("App", () => {
     const draftSummary = { ...summary, status: "Draft" };
     const draftDetail: CommitmentDetail = { ...detail, status: "Draft" };
     const lockedDetail: CommitmentDetail = { ...detail, status: "Locked" };
+    allowedActions = ["lock", "cancel", "reassign_buyer"]; // the API allows these on a Draft, so those sections poll
 
     fetchMock.mockResolvedValueOnce(jsonResponse([draftSummary])); // initial list
     fetchMock.mockResolvedValueOnce(jsonResponse(draftDetail)); // click row -> detail
@@ -255,6 +266,7 @@ describe("App", () => {
     const deliveredDetail: CommitmentDetail = { ...detail, status: "Delivered" };
     const settledDetail: CommitmentDetail = { ...detail, status: "Settled" };
     const thirdPartyWallet = "GSOME_UNRELATED_THIRD_PARTY_WALLET";
+    allowedActions = ["settle"];
 
     fetchMock.mockResolvedValueOnce(jsonResponse([deliveredSummary]));
     fetchMock.mockResolvedValueOnce(jsonResponse(deliveredDetail));
