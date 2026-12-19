@@ -227,6 +227,75 @@ paths:
                       properties:
                         memberHash: { type: string, pattern: '^[0-9a-f]{64}$' }
                         shareBps: { type: integer }
+                        payoutAddress: { type: ['string', 'null'] }
+                        hasPayoutRoute: { type: boolean }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/rung-settings:
+    get:
+      operationId: getRungSettings
+      summary: Read transparency ladder rung, Rung 3 margin sharing, and Rung 2 consent state
+      parameters:
+        - $ref: '#/components/parameters/contractId'
+      responses:
+        '200':
+          description: Rung settings and payout route readiness.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contractId, transparencyRung, coopMarginBps, rung2CoopConsented, rung2BuyerConsented, rung2Active]
+                properties:
+                  contractId: { type: string }
+                  transparencyRung: { type: integer, enum: [1, 2, 3] }
+                  coopMarginBps: { type: integer }
+                  rung2CoopConsented: { type: boolean }
+                  rung2BuyerConsented: { type: boolean }
+                  rung2Active: { type: boolean }
+                  totalMembers: { type: integer }
+                  membersWithRoutes: { type: integer }
+                  membersMissingRoutes: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: updateRungSettings
+      summary: Configure transparency ladder rung and Rung 3 cooperative service margin
+      parameters:
+        - $ref: '#/components/parameters/contractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transparencyRung]
+              properties:
+                transparencyRung: { type: integer, enum: [1, 2, 3] }
+                coopMarginBps: { type: integer, minimum: 0, maximum: 10000 }
+      responses:
+        '200':
+          description: Updated rung settings.
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/rung2/consent:
+    post:
+      operationId: consentRung2
+      summary: Record explicit cooperative or buyer consent for Rung 2 direct member payouts
+      parameters:
+        - $ref: '#/components/parameters/contractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signerPublicKey, role]
+              properties:
+                signerPublicKey: { type: string }
+                role: { type: string, enum: [cooperative, buyer] }
+      responses:
+        '200':
+          description: Consent recorded; returns updated Rung 2 consent state.
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /commitments/{contractId}/oracle-config:
     get:

@@ -5,6 +5,8 @@ import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
+import { Rung2ConsentSection } from "./Rung2ConsentSection";
+import { SettlementExplainer } from "./SettlementExplainer";
 import { AddressChip } from "./AddressChip";
 import { formatTokenAmount } from "../amount";
 import { useI18n, type Translate, type TranslatePlural } from "../i18n";
@@ -145,6 +147,8 @@ export function CommitmentDetail({
         onDisputeChanged={onDisputeChanged}
       />
       <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
+      <Rung2ConsentSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
+      <SettlementExplainer commitment={commitment} contractId={contractId} />
 
       <dl className="party-grid">
         <div>

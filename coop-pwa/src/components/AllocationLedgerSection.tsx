@@ -15,10 +15,11 @@ interface MemberRow {
   // Kept as a string while editing, same convention as
   // CreateCommitmentForm's numeric text inputs.
   shareBps: string;
+  payoutAddress: string;
 }
 
 function emptyRow(): MemberRow {
-  return { phoneNumber: "", shareBps: "" };
+  return { phoneNumber: "", shareBps: "", payoutAddress: "" };
 }
 
 /**
@@ -137,7 +138,11 @@ export function AllocationLedgerSection({
     e.preventDefault();
     if (!walletAddress) return;
 
-    const parsed = rows.map((r) => ({ phoneNumber: r.phoneNumber.trim(), shareBps: Number(r.shareBps) }));
+    const parsed = rows.map((r) => ({
+      phoneNumber: r.phoneNumber.trim(),
+      shareBps: Number(r.shareBps),
+      ...(r.payoutAddress.trim() ? { payoutAddress: r.payoutAddress.trim() } : {}),
+    }));
     // Mirrors server.ts's set-allocation validation exactly -- same
     // "fail fast client-side, the API is what actually enforces it"
     // convention as every other form in this project.
@@ -181,6 +186,7 @@ export function AllocationLedgerSection({
             <tr>
               <th>{t("allocation.memberHash")}</th>
               <th>{t("allocation.share")}</th>
+              <th>{t("allocation.payoutRoute")}</th>
             </tr>
           </thead>
           <tbody>
@@ -188,6 +194,17 @@ export function AllocationLedgerSection({
               <tr key={m.memberHash}>
                 <td className="allocation-hash">{`${m.memberHash.slice(0, 12)}…`}</td>
                 <td>{t("common.percent", { value: percentFormatter.format(m.shareBps / 100) })}</td>
+                <td>
+                  {m.payoutAddress ? (
+                    <span className="route-verified">
+                      {t("allocation.routeVerified", {
+                        address: `${m.payoutAddress.slice(0, 4)}…${m.payoutAddress.slice(-4)}`,
+                      })}
+                    </span>
+                  ) : (
+                    <span className="route-missing">{t("allocation.routeMissing")}</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -214,6 +231,13 @@ export function AllocationLedgerSection({
                 onChange={(e) => updateRow(i, { shareBps: e.target.value.replace(/[^0-9]/g, "") })}
                 placeholder={t("allocation.sharePlaceholder")}
                 inputMode="numeric"
+              />
+              <input
+                aria-label={t("allocation.memberPayoutRouteLabel", { number: i + 1 })}
+                value={row.payoutAddress}
+                onChange={(e) => updateRow(i, { payoutAddress: e.target.value })}
+                placeholder={t("allocation.payoutPlaceholder")}
+                spellCheck={false}
               />
               <button
                 ref={(element) => {

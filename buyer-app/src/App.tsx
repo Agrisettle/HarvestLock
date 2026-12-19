@@ -6,6 +6,7 @@ import {
   submitTx,
   deployCommitment,
   buildInitializeTx,
+  updateRungSettings,
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
 } from "./api";
@@ -174,7 +175,15 @@ export default function App() {
         })
         .then(({ xdr }) => signTransactionXdr(xdr, walletAddress))
         .then((signedXdr) => submitTx(signedXdr, newContractId))
-        .then(() => {
+        .then(async () => {
+          if (fields.transparencyRung !== 1 || fields.coopMarginBps > 0) {
+            await updateRungSettings(newContractId, {
+              transparencyRung: fields.transparencyRung,
+              coopMarginBps: fields.coopMarginBps,
+            }).catch(() => {
+              // Best-effort when API doesn't expose rung-settings in older mocks.
+            });
+          }
           setShowCreateForm(false);
           refreshList();
           loadDetail(newContractId);

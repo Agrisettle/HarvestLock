@@ -733,3 +733,42 @@ table.tranches tbody th {
 main:focus {
   outline: none;
 }
+
+.rung-section,
+.settlement-explainer {
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--void-line);
+  border-radius: 8px;
+}
+
+.rung-section h3,
+.settlement-explainer h3 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.rung-description,
+.rung-status,
+.explainer-subtitle {
+  color: var(--bone-dim);
+  font-size: 0.85rem;
+  margin: 0 0 10px;
+}
+
+.rung-blocked {
+  color: #ef9c8c;
+  font-size: 0.85rem;
+  margin: 0 0 10px;
+}
+
+.rung-ready,
+.route-verified {
+  color: #8fd6b4;
+  font-size: 0.85rem;
+}
+
+.route-missing {
+  color: #ef9c8c;
+  font-size: 0.85rem;
+}
