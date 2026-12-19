@@ -1,5 +1,7 @@
 import Fastify, { type FastifyBaseLogger } from "fastify";
 import cors from "@fastify/cors";
+import { bucket, identity, budget, WindowStore, onExceeded } from "./limits.js";
+import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
@@ -446,33 +448,13 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // not authentication: transaction writes still rely on contract auth.
   app.register(cors, { origin: configuredCorsOrigins() });
 
-  // Global, per-IP -- a normal single-signer transaction takes two API
-  // calls (build XDR, submit signed XDR); wallet signing is local. A
-  // staged three-party transaction takes at most four (propose, two
-  // signer submissions, final submit). The 100/minute ceiling therefore
-  // allows 25 staged transactions/minute before polling; a waiting
-  // proposal's 10-second poll costs six requests/minute per active client.
-  // This is a starting abuse-control budget, not a measured capacity
-  // claim; all clients behind one NAT share it. Revisit from production
-  // traffic before a pilot and use a shared store if multiple API
-  // instances must enforce one per-IP budget. Skipped in tests so suites'
-  // rapid-fire requests against one shared `app` don't trip it.
-  //
-  // The `await` on register() is load-bearing, not decoration:
-  // @fastify/rate-limit attaches itself via an `onRoute` hook (see its
-  // index.js), and Fastify runs onRoute hooks synchronously at
-  // route-definition time. An un-awaited app.register() defers the
-  // plugin body until boot -- i.e. after every route below was already
-  // defined -- so the hook saw zero routes and the limiter silently
-  // never engaged: verified pre-fix that 110 rapid requests produced no
-  // 429 and not a single x-ratelimit-* header on any response. This is
-  // also why the plugin's own README always shows
-  // `await fastify.register(...)`. A 429 from this limiter does carry
-  // `Retry-After` (seconds remaining in the window) -- observed and
-  // documented in api/README.md's "Rate limiting" section, which is
-  // what the three frontends' backoff logic should key off.
+  // Await registration before defining routes so onRoute installs the hook.
   if (process.env.NODE_ENV !== "test") {
-    await app.register(rateLimit, { max: 100, timeWindow: "1 minute" });
+    installAudit(app);
+    await app.register(rateLimit, {
+      store: WindowStore, timeWindow: 60_000, max: budget, onExceeded,
+      keyGenerator: req => bucket(req.method, req.routeOptions.url ?? "") + ":" + identity(req),
+    });
   }
 
   // Explicit, not left to Fastify's own default handler (audit finding,
@@ -588,7 +570,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       const b = req.body;
 
       requireValidPublicKey(b.buyer, "buyer");
-      requireValidPublicKey(b.cooperative, "cooperative");
+      if (typeof b.cooperative !== "string" || !StrKey.isValidContract(b.cooperative)) requireValidPublicKey(b.cooperative, "cooperative");
       requireValidPublicKey(b.warehouseOperator, "warehouseOperator");
       requireValidContractId(b.token);
       // The transaction source account the unsigned XDR is built against

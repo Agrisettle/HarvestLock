@@ -432,78 +432,11 @@ development can opt in with an origin such as `http://localhost:5173`.
 CORS only controls whether browsers expose responses to scripts. It is not
 authentication or a substitute for the contract's signature checks.
 
-## Rate limiting — and what a 429 actually looks like (for frontends/backoff)
+## Rate limiting and audit
 
-Every route is rate-limited globally, per client IP: **100 requests per
-rolling minute** (`@fastify/rate-limit`, registered in `src/server.ts`;
-skipped under `NODE_ENV=test` so test suites' rapid-fire requests don't
-trip it). This section documents the *observed* wire behavior — verified
-by running the server and bursting past the limit with `curl`, not read
-off the plugin's docs — because three frontends poll this API and need to
-back off correctly instead of hammering it.
+Run migration 014 and configure a private random AUDIT_HMAC_KEY (at least 32 characters) before starting the API. Keep it stable across instances. Mutation records contain keyed digests of identity and request, route templates, validated contract IDs, status and timestamp. Appends happen after response. Monitor audit append failures, since a failed append cannot undo a submitted transaction. See [nightly maintenance and receipts](../docs/runbooks/member-access.md).
 
-The 100/minute value is an explicit initial budget for the current
-transaction flow. A single-signer transaction normally spends two API
-requests: build the unsigned XDR, then submit the wallet-signed XDR;
-wallet signing itself is local. A staged three-party transaction spends
-at most four: propose, collect two other parties' signatures, then submit.
-That leaves capacity for up to 25 staged transactions per minute before
-polling. Each active proposal's 10-second waiting-state poll costs six
-requests per minute, so the theoretical ceiling is lower when several
-flows are waiting at once. All callers sharing one egress IP (for example,
-users behind the same NAT) share this budget. This is a starting abuse
-control setting, not a measured production capacity claim; review it
-against pilot traffic before launch, and use a shared limiter store if
-multiple API instances need a coordinated per-IP limit.
-
-**Yes, a 429 carries `Retry-After`.** A request past the limit gets:
-
-```
-HTTP/1.1 429 Too Many Requests
-x-ratelimit-limit: 100
-x-ratelimit-remaining: 0
-x-ratelimit-reset: 60
-retry-after: 60
-content-type: application/json; charset=utf-8
-
-{"statusCode":429,"error":"Too Many Requests","message":"Rate limit exceeded, retry in 1 minute"}
-```
-
-What a client should key off:
-
-- **`retry-after`** — whole **seconds remaining in the current window**,
-  recomputed per response and observed counting down in real time (e.g.
-  8, then 3 five seconds later). It is not a fixed constant and not a
-  "cooldown from now" — it's time until this client's window resets, so
-  sleep that long and then retry. Once the window expires, the very next
-  request succeeds with a fresh budget (observed: 200 with
-  `x-ratelimit-remaining: 99` immediately after expiry).
-- **`x-ratelimit-remaining` / `x-ratelimit-reset`** — also present on
-  *successful* responses (`x-ratelimit-remaining` counts down from 99),
-  so a well-behaved client can throttle proactively *before* ever
-  hitting a 429 rather than discovering the limit the hard way.
-- **The 429 body** is the same `{statusCode, error, message}` shape as
-  every other error in this API (see `setErrorHandler` in
-  `src/server.ts`) — no special-casing needed on the parse path.
-- **The limit is per client IP, shared across all routes** — it is not
-  per endpoint and not per frontend. Budget for transaction requests
-  and 10-second proposal polls together; multiple frontends from the
-  same NAT'd egress IP share one budget. Don't retry a 429 immediately or on a fixed
-  short interval — wait the advertised `retry-after` (jitter optional
-  but harmless).
-
-One historical footnote worth knowing, since it's why this section
-exists: the limiter registration in `src/server.ts` used **not** to be
-awaited, and `@fastify/rate-limit` attaches itself via an `onRoute`
-hook, which Fastify only fires for routes defined *after* the plugin
-body runs — an un-awaited `app.register()` defers that body until boot,
-i.e. after every route was already defined. The practical result was
-that the limiter silently never engaged on any route: bursts well past
-100 requests produced no 429 and not a single `x-ratelimit-*` header.
-Registration is now awaited (`await app.register(rateLimit, ...)`), and
-`test/server.test.ts` carries a regression test that builds an instance
-with the limiter enabled and asserts the 429 + `retry-after` behavior
-above, so this can't quietly break again.
+Postgres shares fixed windows across replicas. Set positive integer requests per minute with LIMIT_READS (100), LIMIT_SIMULATE (30, including other writes), LIMIT_SUBMIT (20) and LIMIT_OTP (5). Deploy and KYB retain route overrides. The key uses a server-verified session.userId if installed before the limiter, otherwise req.ip. Never populate it from client headers. This API currently uses the IP fallback by default. On HTTP 429 wait Retry-After seconds. Count structured rate_limit_hits_total warning events by group across instances. The count field is process-local.
 
 ## Contract rejections — 409 with a structured `contractError`
 
