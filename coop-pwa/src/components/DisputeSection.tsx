@@ -46,6 +46,7 @@ import { EvidenceTimeline } from "./EvidenceTimeline";
  * call as `wallet.ts`/`api.ts` across the two apps, not a shared package.
  */
 export function DisputeSection({
+  commitment,
   actions,
   contractId,
   walletAddress,
@@ -196,7 +197,7 @@ export function DisputeSection({
         <p className="cancel-status" role="status">{t("dispute.approvedWaitingProposer")}</p>
       )}
 
-      {disputed && (
+      {disputed && commitment && (
         <MediationThread
           commitment={commitment}
           contractId={contractId}
@@ -205,7 +206,7 @@ export function DisputeSection({
         />
       )}
 
-      {disputed && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
+      {disputed && commitment && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
     </div>
   );
 }

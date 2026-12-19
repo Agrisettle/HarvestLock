@@ -301,14 +301,14 @@ describe("DisputeSection", () => {
     };
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: splitProposal }));
     const { unmount } = render(
-      <DisputeSection commitment={disputed} contractId="CXXX" walletAddress={baseCommitment.cooperative} onDisputeChanged={vi.fn()} />,
+      <DisputeSection commitment={disputed} contractId="CXXX" walletAddress={baseCommitment.cooperative} actions={null} onDisputeChanged={vi.fn()} />,
     );
     expect(await screen.findByText(/A settlement offer was accepted in mediation/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve resolution" })).toBeInTheDocument();
     unmount();
 
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: splitProposal }));
-    render(<DisputeSection commitment={disputed} contractId="CXXX" walletAddress={baseCommitment.buyer} onDisputeChanged={vi.fn()} />);
+    render(<DisputeSection commitment={disputed} contractId="CXXX" walletAddress={baseCommitment.buyer} actions={null} onDisputeChanged={vi.fn()} />);
     expect(await screen.findByText("Settlement split proposed — waiting for the other party to approve.")).toBeInTheDocument();
   });
 
