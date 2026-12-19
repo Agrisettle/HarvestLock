@@ -93,7 +93,7 @@ export async function getAllocationMembers(contractId: string): Promise<Allocati
 export async function eraseAllocationMember(memberHash: string): Promise<boolean> {
   const { rowCount } = await pool.query(
     `UPDATE allocation_members
-     SET phone_number = NULL, erased_at = COALESCE(erased_at, now())
+     SET phone_number = NULL, payout_phone = NULL, salt = NULL, erased_at = COALESCE(erased_at, now())
      WHERE member_hash = $1`,
     [memberHash],
   );

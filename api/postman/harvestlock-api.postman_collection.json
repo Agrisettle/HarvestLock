@@ -108,7 +108,7 @@
                                 "initialize"
                             ]
                         },
-                        "description": "Builds unsigned `initialize` XDR; the buyer signs it. Window bounds: `claimWindowSecs` 1 h\u201390 d, `remainderWindowSecs` 1 h\u201330 d, `deliveryWindowSecs` 1 d\u2013365 d. `oracleConfig` is optional: omit it or pass `null` for a plain deal. Saves `unsignedXdr`.",
+                        "description": "Builds unsigned `initialize` XDR; the buyer signs it. Window bounds: `claimWindowSecs` 1 h–90 d, `remainderWindowSecs` 1 h–30 d, `deliveryWindowSecs` 1 d–365 d. `oracleConfig` is optional: omit it or pass `null` for a plain deal. Saves `unsignedXdr`.",
                         "body": {
                             "mode": "raw",
                             "raw": "{\n  \"buyer\": \"{{buyer}}\",\n  \"cooperative\": \"{{cooperative}}\",\n  \"warehouseOperator\": \"{{warehouse}}\",\n  \"token\": \"{{token}}\",\n  \"totalAmount\": \"1000000000\",\n  \"advance1Bps\": 1500,\n  \"advance2Bps\": 2000,\n  \"claimWindowSecs\": \"86400\",\n  \"remainderWindowSecs\": \"604800\",\n  \"deliveryWindowSecs\": \"10368000\",\n  \"contractedQuantity\": 1000,\n  \"gradePriceBps\": [\n    10000\n  ],\n  \"oracleConfig\": null,\n  \"sourcePublicKey\": \"{{buyer}}\"\n}",
@@ -919,7 +919,7 @@
                                 "confirm-delivery"
                             ]
                         },
-                        "description": "Builds unsigned `confirm_delivery` XDR (PRD \u00a77 shortfall/grade adjustment). Warehouse operator signs.",
+                        "description": "Builds unsigned `confirm_delivery` XDR (PRD §7 shortfall/grade adjustment). Warehouse operator signs.",
                         "body": {
                             "mode": "raw",
                             "raw": "{\n  \"deliveredQuantity\": 1000,\n  \"gradeIndex\": 0,\n  \"sourcePublicKey\": \"{{warehouse}}\"\n}",
@@ -1042,7 +1042,7 @@
         },
         {
             "name": "Staged multi-party signing",
-            "description": "Propose \u2192 each pending party signs its own auth entry (`signAuthEntry`, not `signTransaction`) \u2192 the proposer signs `ready_xdr` and submits it through `/transactions/submit` with `completeProposalId`. Poll the GET routes about every 10 seconds while waiting.",
+            "description": "Propose → each pending party signs its own auth entry (`signAuthEntry`, not `signTransaction`) → the proposer signs `ready_xdr` and submits it through `/transactions/submit` with `completeProposalId`. Poll the GET routes about every 10 seconds while waiting.",
             "item": [
                 {
                     "name": "Propose cancel",
@@ -1418,7 +1418,7 @@
         },
         {
             "name": "Oracle",
-            "description": "PRD \u00a716.3 oracle staleness bound.",
+            "description": "PRD §16.3 oracle staleness bound.",
             "item": [
                 {
                     "name": "Get oracle config",
@@ -1487,7 +1487,7 @@
         },
         {
             "name": "Buyer KYB",
-            "description": "Buyer onboarding via anchor verification (issue #11, src/kyb.ts). Challenge \u2192 sign in the buyer's own wallet \u2192 verify. Requires KYB_TRUSTED_ANCHORS; gating only applies with KYB_ENFORCEMENT=enforce.",
+            "description": "Buyer onboarding via anchor verification (issue #11, src/kyb.ts). Challenge → sign in the buyer's own wallet → verify. Requires KYB_TRUSTED_ANCHORS; gating only applies with KYB_ENFORCEMENT=enforce.",
             "item": [
                 {
                     "name": "Get KYB config",
@@ -1607,7 +1607,7 @@
         },
         {
             "name": "Submit",
-            "description": "Every write: build XDR \u2192 sign it with the party's own key \u2192 submit.",
+            "description": "Every write: build XDR → sign it with the party's own key → submit.",
             "item": [
                 {
                     "name": "Submit signed transaction",
@@ -1727,6 +1727,239 @@
                             ]
                         },
                         "description": "Strike count, barred flag and reason. Returns a clean default, not 404, for an address with no history."
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Ongoing KYB, Withholding Tax, Warehouse Bookings & Regrades",
+            "item": [
+                {
+                    "name": "Get buyer KYB notifications",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/kyb/buyers/:address/notifications",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "kyb",
+                                "buyers",
+                                ":address",
+                                "notifications"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "SEP-12 anchor webhook",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/kyb/webhook/:anchorDomain",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "kyb",
+                                "webhook",
+                                ":anchorDomain"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Trigger KYB recheck",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/kyb/recheck",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "kyb",
+                                "recheck"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Record withholding tax payment",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/reports/withholding-tax/payments",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "reports",
+                                "withholding-tax",
+                                "payments"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Get withholding tax report",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/reports/withholding-tax/:buyerAddress",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "reports",
+                                "withholding-tax",
+                                ":buyerAddress"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Set warehouse capacity",
+                    "request": {
+                        "method": "PUT",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/warehouses/:warehouseId/capacity",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "warehouses",
+                                ":warehouseId",
+                                "capacity"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Book warehouse delivery slot",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/warehouses/:warehouseId/bookings",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "warehouses",
+                                ":warehouseId",
+                                "bookings"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Get warehouse calendar",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/warehouses/:warehouseId/calendar",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "warehouses",
+                                ":warehouseId",
+                                "calendar"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Re-grade lot",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/lots/:lotId/regrade",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "lots",
+                                ":lotId",
+                                "regrade"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Get lot regrade history",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/lots/:lotId/regrades",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "lots",
+                                ":lotId",
+                                "regrades"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Get party regrade notifications",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/parties/:address/regrade-notifications",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "parties",
+                                ":address",
+                                "regrade-notifications"
+                            ]
+                        }
                     }
                 }
             ]

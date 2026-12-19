@@ -442,3 +442,57 @@ export function withdrawMediationOffer(contractId: string, offerId: string, auth
     { authorPublicKey, ...signed },
   );
 }
+
+/** Mirrors the rows of GET /commitments/:contractId/payouts. */
+export interface PayoutRow {
+  id: string;
+  tranche: "advance1" | "advance2" | "remainder";
+  amount: string;
+  status: "pending" | "paid" | "failed" | "unclaimed" | "reissued" | "returned" | "paid_cash";
+  phone: string | null;
+  needsPhoneCorrection: boolean;
+  escalated: boolean;
+  updatedAt: string;
+}
+
+/** A cooperative's signature over `HarvestLock:payouts:<contractId>:<timestamp>`. */
+export interface PayoutSession {
+  timestamp: string;
+  signature: string;
+}
+
+async function payoutRequest<T>(path: string, session: PayoutSession, body?: object): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    method: body ? "POST" : "GET",
+    headers: {
+      "x-timestamp": session.timestamp,
+      "x-signature": session.signature,
+      ...(body && { "content-type": "application/json" }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let message = `Request failed (${res.status})`;
+    try {
+      message = (JSON.parse(text) as { message?: string }).message ?? message;
+    } catch {
+      // A proxy error page is not JSON; the status is all there is to show.
+    }
+    throw new ApiError(path, res.status, text, message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function listPayouts(contractId: string, session: PayoutSession): Promise<PayoutRow[]> {
+  return (await payoutRequest<{ payouts: PayoutRow[] }>(`/commitments/${contractId}/payouts`, session)).payouts;
+}
+
+export function payoutAction(
+  payoutId: string,
+  action: "phone" | "resend" | "cash",
+  session: PayoutSession,
+  body: { phoneNumber?: string; reason?: string } = {},
+): Promise<{ ok: true }> {
+  return payoutRequest(`/payouts/${payoutId}/${action}`, session, body);
+}
