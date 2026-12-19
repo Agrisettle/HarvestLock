@@ -17,7 +17,7 @@ async function post(path: string, body: unknown) {
   if (url.protocol !== "https:" && url.hostname !== "localhost") throw new Error("Sponsor requires HTTPS");
   const response = await fetch(url, {
     method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify(body), credentials:"include",
+    body: JSON.stringify(body), credentials:"omit",
   });
   if (!response.ok) throw new Error("Passkey sponsor unavailable. Try connecting a wallet.");
   return response.json();
