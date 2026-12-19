@@ -205,6 +205,21 @@ points to the estimate on the new commitment's page. Checked in a real
 headless Chromium against mocked API responses, not against live
 Reflector.
 
+**FX scenario simulator** (`src/components/FxScenarioSimulator.tsx`,
+`fxScenario` in `src/fxEstimate.ts`, issue #576): under the FX estimate,
+a table of what each party gets with no move and with the price asset
+±10/30/50% against the settlement token, plus a slider (-90% to +200%)
+for any other move. The cooperative's amount in the price asset is fixed
+(PRD §4.2 option (b)); the buyer's total, and the top-up or refund
+against the escrowed `total_amount`, move with the rate. The scenario
+rate goes through `fxEstimate`'s own conversion, so the simulator and
+the estimate can't disagree. The slider sits outside the estimate's live
+region, so moving it doesn't re-announce the whole estimate. Not
+modelled, because the API doesn't expose them: an agreed FX collar
+(`fx_floor`/`fx_cap`), a floor price, and tranches the buyer already
+reclaimed; each can only shrink a top-up, and the copy says so.
+coop-pwa shows the same figures from a checked copy of `fxEstimate.ts`.
+
 **Accessibility pass** (issue #9, alongside coop-pwa and warehouse-app):
 skip-to-content link matching `site/`'s, `<main>` focusable as its
 target, `role="alert"`/`role="status"` on every error, loading and

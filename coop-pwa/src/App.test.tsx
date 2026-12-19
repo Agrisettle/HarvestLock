@@ -109,7 +109,18 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  // FxScenarioSection (#576) reads /oracle-config for every detail it shows.
+  // These tests are all plain deals (no oracle), so answer that one route
+  // here instead of threading it through every mockResolvedValueOnce
+  // sequence below, same as buyer-app's App.test.tsx does.
+  // FxScenarioSection.test.tsx covers the oracle-configured paths.
+  // Arguments are forwarded as given, so assertions on fetchMock's calls see
+  // exactly what the app passed.
+  vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) =>
+    String(args[0]).endsWith("/oracle-config")
+      ? Promise.resolve(jsonResponse({ config: null }))
+      : (fetchMock as unknown as typeof fetch)(...args),
+  );
   vi.mocked(wallet.connectWallet).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
   // App reads the offline queue from IndexedDB on mount -- a fresh
