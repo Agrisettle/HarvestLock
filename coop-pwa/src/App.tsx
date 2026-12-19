@@ -289,12 +289,12 @@ function AppContent() {
 
       <main id="main-content" tabIndex={-1}>
         {smartAccount ? (
-          <label>Cooperative address for new testnet commitments
+          <label>{t("app.cooperativeAddress")}
             <input readOnly value={smartAccount} onFocus={e => e.target.select()} />
           </label>
         ) : supported && (
           <button className="wallet-button" disabled={registering} onClick={registerAccount}>
-            {registering ? "Registering…" : "Create testnet passkey account"}
+            {registering ? t("app.registering") : t("app.createPasskey")}
           </button>
         )}
         {walletError && <div className="error-banner" role="alert">{walletError}</div>}
