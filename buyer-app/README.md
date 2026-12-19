@@ -214,7 +214,20 @@ document of up to 2 MB, each signed over its SHA-256, and can correct its
 own entries by superseding them. `src/evidence.ts` is byte-identical
 across buyer-app, coop-pwa and warehouse-app. See
 [`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
-
+**FX scenario simulator** (`src/components/FxScenarioSimulator.tsx`,
+`fxScenario` in `src/fxEstimate.ts`, issue #576): under the FX estimate,
+a table of what each party gets with no move and with the price asset
+±10/30/50% against the settlement token, plus a slider (-90% to +200%)
+for any other move. The cooperative's amount in the price asset is fixed
+(PRD §4.2 option (b)); the buyer's total, and the top-up or refund
+against the escrowed `total_amount`, move with the rate. The scenario
+rate goes through `fxEstimate`'s own conversion, so the simulator and
+the estimate can't disagree. The slider sits outside the estimate's live
+region, so moving it doesn't re-announce the whole estimate. Not
+modelled, because the API doesn't expose them: an agreed FX collar
+(`fx_floor`/`fx_cap`), a floor price, and tranches the buyer already
+reclaimed; each can only shrink a top-up, and the copy says so.
+coop-pwa shows the same figures from a checked copy of `fxEstimate.ts`.
 **Mediation thread** (`src/components/MediationThread.tsx`, `src/mediation.ts`,
 issue #582): inside the dispute section while a commitment is
 `Disputed`, a thread where the parties post messages and settlement

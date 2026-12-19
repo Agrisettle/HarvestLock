@@ -91,6 +91,28 @@ describe("FxEstimateSection", () => {
     await expectNoA11yViolations(container);
   });
 
+  it("shows the FX scenario simulator with the live estimate, outside the live region (#576)", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({ config: ngnConfig }))
+      .mockResolvedValueOnce(json({ price: "66700000000", timestamp: "1795000000" }));
+    render(<FxEstimateSection commitment={base} contractId={CONTRACT_ID} />);
+
+    const slider = await screen.findByRole("slider", { name: /Move/ });
+    expect(screen.getByRole("status")).not.toContainElement(slider);
+    // total_amount (650) is the escrow the simulator compares against.
+    expect(screen.getByRole("row", { name: /NGN unchanged/ })).toHaveTextContent("tops up 17.00");
+  });
+
+  it("shows no simulator when there's no live rate to simulate from (#576)", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({ config: ngnConfig }))
+      .mockResolvedValueOnce(json({ error: "OracleStale" }, 409));
+    render(<FxEstimateSection commitment={base} contractId={CONTRACT_ID} />);
+
+    await screen.findByText(/Live NGN rate unavailable right now/);
+    expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+  });
+
   it("uses the real settlement_bps once delivered", async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(json({ config: ngnConfig }))
