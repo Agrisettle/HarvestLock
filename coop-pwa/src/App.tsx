@@ -9,6 +9,7 @@ import {
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
 } from "./api";
+import { available, provision, savedAddress } from "./passkey";
 import { connectWallet, signTransactionXdr } from "./wallet";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
@@ -44,6 +45,17 @@ function AppContent() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
+  const [smartAccount, setSmartAccount] = useState(savedAddress);
+  const [supported, setSupported] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  useEffect(() => { void available().then(setSupported).catch(() => setSupported(false)); }, []);
+  async function registerAccount() {
+    setRegistering(true);
+    setWalletError(null);
+    try { setSmartAccount(await provision()); }
+    catch (e) { setWalletError(e instanceof Error ? e.message : "Registration failed"); }
+    finally { setRegistering(false); }
+  }
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [claimingTranche, setClaimingTranche] = useState<1 | 2 | null>(null);
@@ -276,6 +288,15 @@ function AppContent() {
       </header>
 
       <main id="main-content" tabIndex={-1}>
+        {smartAccount ? (
+          <label>Cooperative address for new testnet commitments
+            <input readOnly value={smartAccount} onFocus={e => e.target.select()} />
+          </label>
+        ) : supported && (
+          <button className="wallet-button" disabled={registering} onClick={registerAccount}>
+            {registering ? "Registering…" : "Create testnet passkey account"}
+          </button>
+        )}
         {walletError && <div className="error-banner" role="alert">{walletError}</div>}
 
         <OfflineQueueBanner
