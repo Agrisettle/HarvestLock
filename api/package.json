@@ -8,6 +8,8 @@
     "build": "tsc -p tsconfig.json && node -e \"require('fs').cpSync('src/db/migrations','dist/db/migrations',{recursive:true})\" && node scripts/write-build-info.js",
     "start": "node dist/index.js",
     "migrate": "tsx src/db/migrate.ts",
+    "payouts": "tsx src/payouts/job.ts",
+    "payouts:prod": "node dist/payouts/job.js",
     "migrate:prod": "node dist/db/migrate.js",
     "load-test": "tsx scripts/load-test.ts",
     "key-recovery-exercise": "tsx scripts/key-recovery-exercise.ts",
