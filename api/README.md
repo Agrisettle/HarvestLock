@@ -167,7 +167,10 @@ drifts from `src/server.ts`.
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/health` | Liveness check. |
+| GET | `/health` | Liveness and public status. Returns `ok` (database reachable), per-component `checks` (database, RPC provider health and latency without URLs, SMS configuration) and active `incidents`. RPC outages are reported but do not fail liveness. |
+| POST | `/invites` | Create a single-use cooperative invite link for a commitment draft (`draftId`, `buyerAddress`, optional `phoneNumber`, `ttlMs`). Returns `token`, `inviteUrl`, `expiresAt`, `smsSent`. **Limitations:** invites are held in memory (lost on restart) and no SMS provider is wired in yet, so `smsSent` is `false` until a sender is configured. |
+| GET | `/invites/:token` | Read an open invite. Returns 404 (unknown), 410 (expired or already used). |
+| POST | `/invites/:token/accept` | Accept an invite as a cooperative (`cooperativeAddress`). Single use. |
 | GET | `/version` | Build-time commit SHA and UTC build timestamp. Does not depend on Postgres. |
 | POST | `/commitments/deploy` | Deploys a fresh, uninitialized escrow contract instance. Deployer-paid, no party auth. |
 | POST | `/commitments/:contractId/tx/initialize` | Builds unsigned `initialize` XDR. Must be signed by the intended buyer. Address fields are validated (`StrKey`) before building. Optionally takes `oracleConfig` (PRD §16.3 oracle staleness bound — see below); omit or pass `null` for a plain deal that needs no conversion. |

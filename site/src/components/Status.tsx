@@ -1,4 +1,5 @@
 import { Reveal } from "./Reveal";
+import { SystemStatus } from "./SystemStatus";
 import { useLiveStatus } from "../hooks/useLiveStatus";
 import "./Status.css";
 
@@ -98,6 +99,7 @@ export function Status() {
             </span>
           </a>
         </Reveal>
+        <SystemStatus />
       </div>
     </section>
   );
