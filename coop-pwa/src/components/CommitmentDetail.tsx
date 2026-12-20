@@ -41,24 +41,6 @@ function formatDuration(secs: string, t: Translate, tPlural: TranslatePlural): s
   return t("duration.raw", { seconds: secs });
 }
 
-/**
- * Whether `claim_advance_N` is actually worth offering right now — checked
- * client-side so the UI doesn't invite a transaction the contract will
- * just reject. Mirrors lib.rs's claim_tranche guards: window opened
- * (deadline != 0), not already claimed or expired, and not past the
- * deadline (the contract's real clock is on-chain at submit time, so this
- * is a UX nicety, not the actual enforcement — a claim submitted right at
- * the boundary can still legitimately fail server-side; that's fine, the
- * contract is the source of truth, this just avoids the *obviously*
- * doomed case).
- */
-function canClaim(deadline: string, claimed: boolean, expired: boolean): boolean {
-  if (claimed || expired) return false;
-  const deadlineMs = Number(deadline) * 1000;
-  if (deadline === "0" || Number.isNaN(deadlineMs)) return false;
-  return deadlineMs > Date.now();
-}
-
 export function CommitmentDetail({
   commitment,
   contractId,
@@ -105,6 +87,27 @@ export function CommitmentDetail({
   // produce an on-chain auth rejection, so it's hidden instead.
   const isCooperative = walletAddress !== null && walletAddress === commitment.cooperative;
 
+  // A claim disables its button and then removes it, which would drop
+  // keyboard focus to <body>. Park focus on the tranche table instead, so Tab
+  // carries on from the row that changed -- unless the user has already moved
+  // on to something else while the claim was running.
+  const tranchesRef = useRef<HTMLDivElement>(null);
+  const wasClaiming = useRef(false);
+  useEffect(() => {
+    if (claimingTranche !== null) {
+      wasClaiming.current = true;
+      return;
+    }
+    if (!wasClaiming.current) return;
+    wasClaiming.current = false;
+    if (document.activeElement === document.body) tranchesRef.current?.focus();
+  }, [claimingTranche]);
+
+  // Both advances can be open at once, and two buttons that only say "Claim"
+  // can't be told apart out of the table. Each is described by its row's first
+  // cell, so a screen reader announces "Claim, Advance 1".
+  const id = useId();
+
   return (
     <div className="card">
       <div className="detail-header">
@@ -112,17 +115,19 @@ export function CommitmentDetail({
         <AddressChip address={contractId} className="contract-id" />
       </div>
 
-      <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} onCancelled={onCancelled} />
+      <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} onCancelled={onCancelled} />
       <ReassignBuyerSection
         commitment={commitment}
         contractId={contractId}
         walletAddress={walletAddress}
+        actions={actions}
         onReassigned={onReassigned}
       />
       <DisputeSection
         commitment={commitment}
         contractId={contractId}
         walletAddress={walletAddress}
+        actions={actions}
         onDisputeChanged={onDisputeChanged}
       />
       <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
@@ -181,9 +186,13 @@ export function CommitmentDetail({
         </div>
       </dl>
 
-      {claimError && <div className="error-banner">{claimError}</div>}
+      <FxScenarioSection commitment={commitment} contractId={contractId} />
+      <SeasonContextSection commitment={commitment} contractId={contractId} />
 
-      <div className="tranches-scroll" role="region" aria-label={t("detail.trancheSchedule")} tabIndex={0}>
+      {claimError && <div className="error-banner" role="alert">{claimError}</div>}
+      <ActionReasons state={actionsState} names={["claim_advance_1", "claim_advance_2", "cancel", "reassign_buyer", "flag_dispute", "set_allocation"]} />
+
+      <div ref={tranchesRef} className="tranches-scroll" role="region" aria-label={t("detail.trancheSchedule")} tabIndex={0}>
         <table className="tranches">
           <thead>
             <tr>
@@ -196,15 +205,18 @@ export function CommitmentDetail({
           </thead>
           <tbody>
             <tr>
-              <td>{t("detail.advance1")}</td>
+              <td id={`${id}-advance1`}>{t("detail.advance1")}</td>
               <td>{formatBps(commitment.advance1_bps, percentFormatter, t)}</td>
               <td>{formatDeadline(commitment.advance1_deadline, deadlineFormatter, t)}</td>
               <td>{claimState(commitment.advance1_claimed, commitment.advance1_expired, t)}</td>
               {isCooperative && (
                 <td>
-                  {canClaim(commitment.advance1_deadline, commitment.advance1_claimed, commitment.advance1_expired) && (
+                  {actions?.claim_advance_1.allowed && (
                     <button
+                      type="button"
                       className="claim-button"
+                      aria-describedby={`${id}-advance1`}
+                      aria-busy={claimingTranche === 1}
                       onClick={() => onClaim(1)}
                       disabled={claimingTranche !== null}
                     >
@@ -215,15 +227,18 @@ export function CommitmentDetail({
               )}
             </tr>
             <tr>
-              <td>{t("detail.advance2")}</td>
+              <td id={`${id}-advance2`}>{t("detail.advance2")}</td>
               <td>{formatBps(commitment.advance2_bps, percentFormatter, t)}</td>
               <td>{formatDeadline(commitment.advance2_deadline, deadlineFormatter, t)}</td>
               <td>{claimState(commitment.advance2_claimed, commitment.advance2_expired, t)}</td>
               {isCooperative && (
                 <td>
-                  {canClaim(commitment.advance2_deadline, commitment.advance2_claimed, commitment.advance2_expired) && (
+                  {actions?.claim_advance_2.allowed && (
                     <button
+                      type="button"
                       className="claim-button"
+                      aria-describedby={`${id}-advance2`}
+                      aria-busy={claimingTranche === 2}
                       onClick={() => onClaim(2)}
                       disabled={claimingTranche !== null}
                     >

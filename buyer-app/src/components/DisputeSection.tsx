@@ -1,27 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MultisigProposal, CommitmentDetail as CommitmentDetailType } from "../api";
 import {
+  assertSubmitted,
   buildFlagDisputeTx,
   getResolveDisputeProposal,
   proposeResolveDispute,
+  refreshReadyProposalXdr,
   signMultisigProposal,
   submitTx,
+  waitForTransaction,
 } from "../api";
+import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
-
-/** Mirrors lib.rs's flag_dispute() reachable-state range — Locked through Delivered, never Draft (nothing escrowed yet to freeze) and never a terminal status. */
-const DISPUTABLE_STATUSES = new Set([
-  "Locked",
-  "Advance1Released",
-  "CheckpointPassed",
-  "Advance2Released",
-  "ReadyForDelivery",
-  "Delivered",
-]);
-
-function isParty(commitment: CommitmentDetailType, address: string): boolean {
-  return address === commitment.buyer || address === commitment.cooperative || address === commitment.warehouse_operator;
-}
+import { MediationThread } from "./MediationThread";
+import { EvidenceTimeline } from "./EvidenceTimeline";
 
 /**
  * PRD's must-have "dispute flagging with defined escalation"
@@ -53,11 +45,14 @@ function isParty(commitment: CommitmentDetailType, address: string): boolean {
  */
 export function DisputeSection({
   commitment,
+  actions,
   contractId,
   walletAddress,
   onDisputeChanged,
 }: {
-  commitment: CommitmentDetailType;
+  /** Kept so callers pass the same props as the other sections; what the wallet may do comes from `actions`. */
+  commitment?: CommitmentDetailType;
+  actions: AvailableActions | null;
   contractId: string;
   walletAddress: string | null;
   onDisputeChanged: () => void;
@@ -66,17 +61,32 @@ export function DisputeSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [justApproved, setJustApproved] = useState(false);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  // The 10 s poll and a signature POST can be in flight at the same time
+  // (Freighter's popup alone can stay open for 60 s). Sequence the reads so a
+  // GET that started before a local mutation can't re-offer an already-signed
+  // auth entry, which would just produce a confusing duplicate-signature 400.
+  const refreshSeq = useRef(0);
 
-  const disputed = commitment.status === "Disputed";
-  const disputable = DISPUTABLE_STATUSES.has(commitment.status);
+  const disputed = actions?.resolve_dispute.allowed ?? false;
+  const disputable = actions?.flag_dispute.allowed ?? false;
+
+  const invalidatePendingRefresh = () => {
+    refreshSeq.current += 1;
+  };
 
   const refresh = useCallback(() => {
     if (!disputed) {
+      invalidatePendingRefresh();
       setProposal(null);
+      setJustApproved(false);
       return;
     }
+    const seq = ++refreshSeq.current;
     getResolveDisputeProposal(contractId)
-      .then((res) => setProposal(res.proposal))
+      .then((res) => {
+        if (seq === refreshSeq.current) setProposal(res.proposal);
+      })
       .catch(() => {
         // Best-effort — a failed poll shouldn't break the rest of the page.
       });
@@ -92,7 +102,11 @@ export function DisputeSection({
     return () => clearInterval(id);
   }, [proposal?.status, refresh]);
 
-  if (!walletAddress || !isParty(commitment, walletAddress)) return null;
+  // The activated control is replaced by the next step's UI (or unmounted),
+  // which would drop keyboard focus to <body>; park it on the section.
+  const keepFocus = () => sectionRef.current?.focus();
+
+  if (!walletAddress) return null;
   if (!disputed && !disputable) return null;
 
   function handleFlag() {
@@ -101,7 +115,12 @@ export function DisputeSection({
     buildFlagDisputeTx(contractId, walletAddress!, walletAddress!)
       .then(({ xdr }) => signTransactionXdr(xdr, walletAddress!))
       .then((signedXdr) => submitTx(signedXdr, contractId))
-      .then(() => onDisputeChanged())
+      .then((answer) => (answer.status === "PENDING" ? waitForTransaction(answer.hash) : answer))
+      .then((result) => {
+        assertSubmitted(result);
+        keepFocus();
+        onDisputeChanged();
+      })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setBusy(false));
   }
@@ -110,7 +129,11 @@ export function DisputeSection({
     setBusy(true);
     setError(null);
     proposeResolveDispute(contractId, walletAddress!)
-      .then(setProposal)
+      .then((p) => {
+        invalidatePendingRefresh();
+        setProposal(p);
+        keepFocus();
+      })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setBusy(false));
   }
@@ -123,8 +146,10 @@ export function DisputeSection({
     signAuthEntry(myEntry.entry_xdr, walletAddress!)
       .then((signedEntryXdr) => signMultisigProposal(contractId, proposal!.id, walletAddress!, signedEntryXdr))
       .then((updated) => {
+        invalidatePendingRefresh();
         setProposal(updated);
         setJustApproved(true);
+        keepFocus();
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setBusy(false));
@@ -134,10 +159,17 @@ export function DisputeSection({
     if (!proposal?.ready_xdr) return;
     setBusy(true);
     setError(null);
-    signTransactionXdr(proposal.ready_xdr, walletAddress!)
+    refreshReadyProposalXdr(contractId, proposal.id)
+      .then(({ xdr }) => signTransactionXdr(xdr, walletAddress!))
       .then((signedXdr) => submitTx(signedXdr, contractId, proposal.id))
-      .then(() => {
-        setProposal(null);
+      .then((answer) => (answer.status === "PENDING" ? waitForTransaction(answer.hash) : answer))
+      .then((result) => {
+        assertSubmitted(result);
+        invalidatePendingRefresh();
+        // Keep the ready proposal on screen until the parent's chain read
+        // replaces the disputed commitment. Clearing it first flashes
+        // "Propose resolving this dispute" for a dispute that just landed.
+        keepFocus();
         onDisputeChanged();
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
@@ -145,55 +177,77 @@ export function DisputeSection({
   }
 
   const isPendingSigner = proposal?.pending_entries.some((e) => e.address === walletAddress) ?? false;
+  // A split comes from an offer accepted in mediation (#582) and needs only
+  // the buyer and the cooperative; a plain resolution needs all three.
+  const isSplit = proposal?.method === "resolve_dispute_split";
   const iAmProposer = proposal?.proposer_address === walletAddress;
 
   return (
-    <div className="dispute-section">
-      {error && <div className="error-banner">{error}</div>}
+    <div className="dispute-section" ref={sectionRef} tabIndex={-1} role="group" aria-label="Dispute">
+      {error && <div className="error-banner" role="alert">{error}</div>}
 
       {!disputed && (
-        <button className="action-button secondary" onClick={handleFlag} disabled={busy}>
+        <button type="button" className="action-button secondary" onClick={handleFlag} disabled={busy} aria-busy={busy}>
           {busy ? "Flagging…" : "Flag a dispute"}
         </button>
       )}
 
       {disputed && !proposal && (
         <>
-          <p className="cancel-status">
+          <p className="cancel-status" role="status">
             This commitment is disputed — every other action is frozen until it's resolved.
           </p>
-          <button className="action-button secondary" onClick={handlePropose} disabled={busy}>
+          <button type="button" className="action-button secondary" onClick={handlePropose} disabled={busy} aria-busy={busy}>
             {busy ? "Proposing…" : "Propose resolving this dispute"}
           </button>
         </>
       )}
 
       {proposal?.status === "pending" && iAmProposer && (
-        <p className="cancel-status">Resolution proposed — waiting for the other two parties to approve.</p>
+        <p className="cancel-status" role="status">
+          {isSplit
+            ? "Settlement split proposed — waiting for the other party to approve."
+            : "Resolution proposed — waiting for the other two parties to approve."}
+        </p>
       )}
 
       {proposal?.status === "pending" && isPendingSigner && (
         <>
-          <p className="cancel-status">A party wants to resolve this dispute and resume normal processing.</p>
-          <button className="action-button secondary" onClick={handleApprove} disabled={busy}>
+          <p className="cancel-status" role="status">
+            {isSplit
+              ? "A settlement offer was accepted in mediation: approve to split the remaining escrow as offered."
+              : "A party wants to resolve this dispute and resume normal processing."}
+          </p>
+          <button type="button" className="action-button secondary" onClick={handleApprove} disabled={busy} aria-busy={busy}>
             {busy ? "Approving…" : "Approve resolution"}
           </button>
         </>
       )}
 
       {proposal?.status === "pending" && justApproved && !isPendingSigner && !iAmProposer && (
-        <p className="cancel-status">Approved — waiting for the remaining party to approve too.</p>
+        <p className="cancel-status" role="status">Approved — waiting for the remaining party to approve too.</p>
       )}
 
       {proposal?.status === "ready" && iAmProposer && (
-        <button className="action-button secondary" onClick={handleFinalize} disabled={busy}>
+        <button type="button" className="action-button secondary" onClick={handleFinalize} disabled={busy} aria-busy={busy}>
           {busy ? "Finalizing…" : "Finalize resolution"}
         </button>
       )}
 
       {proposal?.status === "ready" && !iAmProposer && (
-        <p className="cancel-status">Approved — waiting for the proposer to finalize.</p>
+        <p className="cancel-status" role="status">Approved — waiting for the proposer to finalize.</p>
       )}
+
+      {disputed && commitment && (
+        <MediationThread
+          commitment={commitment}
+          contractId={contractId}
+          walletAddress={walletAddress}
+          onProposalStaged={refresh}
+        />
+      )}
+
+      {disputed && commitment && <EvidenceTimeline commitment={commitment} contractId={contractId} walletAddress={walletAddress} />}
     </div>
   );
 }

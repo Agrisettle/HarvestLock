@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { fn } from 'storybook/test';
 import type { CommitmentDetail as CommitmentDetailType } from '../api';
 import { ReassignBuyerSection } from './ReassignBuyerSection';
+import { actions, noActions } from '../testActions';
 
 const baseCommitment: CommitmentDetailType = {
   status: 'Draft',
@@ -51,6 +52,7 @@ const meta = {
     commitment: baseCommitment,
     contractId,
     walletAddress: buyer,
+    actions: actions(['reassign_buyer']),
     onReassigned: fn(),
   },
 } satisfies Meta<typeof ReassignBuyerSection>;
@@ -62,24 +64,28 @@ export const CurrentBuyerCanPropose: Story = {};
 
 export const NotTheCurrentBuyer: Story = {
   args: {
+    actions: noActions(),
     walletAddress: cooperative,
   },
 };
 
 export const StrangerSeesNothing: Story = {
   args: {
+    actions: noActions(),
     walletAddress: stranger,
   },
 };
 
 export const NoWalletConnected: Story = {
   args: {
+    actions: null,
     walletAddress: null,
   },
 };
 
 export const PastReassignableRange: Story = {
   args: {
+    actions: noActions(),
     commitment: { ...baseCommitment, status: 'Delivered' },
   },
 };

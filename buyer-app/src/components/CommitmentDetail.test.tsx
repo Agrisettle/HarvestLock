@@ -1,8 +1,22 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CommitmentDetail, primaryAction } from "./CommitmentDetail";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
+import type { ActionsState } from "../availableActions";
+import { actions, ready } from "../testActions";
+
+// The component asks the API what the wallet may do (issue #607). These
+// tests are about rendering, so the answer is injected per test instead of
+// going through fetch; the default is "nothing allowed".
+const actionState = vi.hoisted(() => ({ current: { state: "idle" } as ActionsState }));
+vi.mock("../availableActions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../availableActions")>()),
+  useAvailableActions: () => actionState.current,
+}));
+beforeEach(() => {
+  actionState.current = ready([]);
+});
 
 const baseCommitment: CommitmentDetailType = {
   status: "Locked",
@@ -113,25 +127,17 @@ describe("CommitmentDetail's shared formatting", () => {
 });
 
 describe("primaryAction", () => {
-  it("offers lock only for a Draft commitment when the connected wallet is the buyer", () => {
-    const draft = { ...baseCommitment, status: "Draft" };
-    expect(primaryAction(draft, baseCommitment.buyer)).toBe("lock");
-    expect(primaryAction(draft, baseCommitment.cooperative)).toBe(null);
-    expect(primaryAction(draft, null)).toBe(null);
+  it("offers lock when the API says lock is allowed", () => {
+    expect(primaryAction(actions(["lock"]))).toBe("lock");
   });
 
-  it("offers settle for a Delivered commitment to ANY connected wallet, not just the buyer", () => {
-    // settle() has no require_auth() in lib.rs -- genuinely permissionless,
-    // so this deliberately checks a non-buyer, non-cooperative address too.
-    const delivered = { ...baseCommitment, status: "Delivered" };
-    expect(primaryAction(delivered, baseCommitment.buyer)).toBe("settle");
-    expect(primaryAction(delivered, "GSOMEONE_ELSE_ENTIRELY")).toBe("settle");
-    expect(primaryAction(delivered, null)).toBe(null); // still needs *some* signer to pay the fee
+  it("offers settle when the API says settle is allowed", () => {
+    expect(primaryAction(actions(["settle"]))).toBe("settle");
   });
 
-  it("offers nothing for a status neither lock nor settle applies to", () => {
-    const locked = { ...baseCommitment, status: "Locked" };
-    expect(primaryAction(locked, baseCommitment.buyer)).toBe(null);
+  it("offers nothing when neither is allowed, or when there is no answer yet", () => {
+    expect(primaryAction(actions(["cancel", "flag_dispute"]))).toBe(null);
+    expect(primaryAction(null)).toBe(null);
   });
 });
 
@@ -142,18 +148,21 @@ describe("CommitmentDetail's action button", () => {
   });
 
   it("shows 'Lock deposit' for a Draft commitment when connected as the buyer", () => {
+    actionState.current = ready(["lock"]);
     const draft = { ...baseCommitment, status: "Draft" };
     render(<CommitmentDetail commitment={draft} contractId="CXXX" {...noopProps} walletAddress={baseCommitment.buyer} />);
     expect(screen.getByRole("button", { name: "Lock deposit" })).toBeInTheDocument();
   });
 
   it("shows 'Settle' for a Delivered commitment when any wallet is connected", () => {
+    actionState.current = ready(["settle"]);
     const delivered = { ...baseCommitment, status: "Delivered" };
     render(<CommitmentDetail commitment={delivered} contractId="CXXX" {...noopProps} walletAddress="GANY_CONNECTED_WALLET" />);
     expect(screen.getByRole("button", { name: "Settle" })).toBeInTheDocument();
   });
 
   it("calls onAction('lock') when the Lock button is clicked", async () => {
+    actionState.current = ready(["lock"]);
     const draft = { ...baseCommitment, status: "Draft" };
     const onAction = vi.fn();
     const user = userEvent.setup();
@@ -165,6 +174,7 @@ describe("CommitmentDetail's action button", () => {
   });
 
   it("shows 'Locking…' and disables the button while in flight", () => {
+    actionState.current = ready(["lock"]);
     const draft = { ...baseCommitment, status: "Draft" };
     render(
       <CommitmentDetail
@@ -188,5 +198,138 @@ describe("CommitmentDetail's action button", () => {
       />,
     );
     expect(screen.getByText(/something went wrong/)).toBeInTheDocument();
+  });
+});
+
+describe("CommitmentDetail keyboard navigation & accessibility (Issue #69)", () => {
+  it("renders action button with type='button' and aria-busy when in flight", () => {
+    actionState.current = ready(["lock"]);
+    const draft = { ...baseCommitment, status: "Draft" };
+    const { rerender } = render(
+      <CommitmentDetail
+        commitment={draft}
+        contractId="CXXX"
+        {...noopProps}
+        walletAddress={baseCommitment.buyer}
+        actionInFlight={false}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Lock deposit" });
+    expect(button).toHaveAttribute("type", "button");
+    expect(button).toHaveAttribute("aria-busy", "false");
+
+    rerender(
+      <CommitmentDetail
+        commitment={draft}
+        contractId="CXXX"
+        {...noopProps}
+        walletAddress={baseCommitment.buyer}
+        actionInFlight={true}
+      />,
+    );
+    const busyButton = screen.getByRole("button", { name: "Locking…" });
+    expect(busyButton).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("renders error banner with role='alert' for immediate screen reader announcement", () => {
+    render(
+      <CommitmentDetail
+        commitment={baseCommitment}
+        contractId="CXXX"
+        {...noopProps}
+        actionError="lock -> 500: network timeout"
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("network timeout");
+  });
+
+  it("provides accessible tranche table structure with scope attributes and keyboard-accessible scroll region", () => {
+    render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} />);
+    const region = screen.getByRole("region", { name: "Tranche schedule" });
+    expect(region).toHaveAttribute("tabIndex", "0");
+
+    const columnHeaders = screen.getAllByRole("columnheader");
+    expect(columnHeaders).toHaveLength(4);
+    expect(columnHeaders.map((h) => h.textContent)).toEqual(["Tranche", "Share", "Claim deadline", "State"]);
+    for (const h of columnHeaders) {
+      expect(h).toHaveAttribute("scope", "col");
+    }
+
+    const rowHeaders = screen.getAllByRole("rowheader");
+    expect(rowHeaders).toHaveLength(2);
+    expect(rowHeaders.map((h) => h.textContent)).toEqual(["Advance 1", "Advance 2"]);
+    for (const h of rowHeaders) {
+      expect(h).toHaveAttribute("scope", "row");
+    }
+  });
+});
+
+describe("CommitmentDetail color contrast & ARIA labeling (Issue #70)", () => {
+  it("marks pending summary status with role='status' and aria-live='polite'", () => {
+    render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} />);
+    const status = screen.getByText(/Pending:/);
+    expect(status).toHaveAttribute("role", "status");
+    expect(status).toHaveAttribute("aria-live", "polite");
+  });
+
+  it("marks party details and tranche table with accessible names", () => {
+    render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} />);
+    expect(screen.getByRole("table", { name: "Tranche schedule" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Tranche schedule" })).toBeInTheDocument();
+  });
+
+  it("ensures all controls have accessible names", () => {
+    actionState.current = ready(["lock"]);
+    const draft = { ...baseCommitment, status: "Draft" };
+    render(
+      <CommitmentDetail
+        commitment={draft}
+        contractId="CXXX"
+        {...noopProps}
+        walletAddress={baseCommitment.buyer}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Lock deposit" })).toBeInTheDocument();
+    const copyButtons = screen.getAllByRole("button", { name: "Copy" });
+    expect(copyButtons.length).toBeGreaterThan(0);
+  });
+
+  it("verifies contrast ratios meet WCAG AA requirements for CommitmentDetail styling tokens", () => {
+    const lum = (hex: string) => {
+      const rgb = [hex.slice(1, 3), hex.slice(3, 5), hex.slice(5, 7)].map((c) => parseInt(c, 16) / 255);
+      const [r, g, b] = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrastRatio = (hex1: string, hex2: string) => {
+      const [l1, l2] = [lum(hex1), lum(hex2)].sort((a, b) => b - a);
+      return (l1 + 0.05) / (l2 + 0.05);
+    };
+
+    const voidBg = "#0b120f";
+    const voidRaised = "#121a16";
+    const bone = "#f3f1e9";
+    const boneDim = "#c9c6ba";
+    const boneFaint = "#8a897f";
+    const gold = "#d4a937";
+    const goldBright = "#eec765";
+    const signal = "#c1432e";
+    const greenBadge = "#8fd6b4";
+    const signalBadge = "#ef9c8c";
+
+    // Text contrast (WCAG AA: >= 4.5:1 for normal text)
+    expect(contrastRatio(bone, voidRaised)).toBeGreaterThanOrEqual(4.5); // Table data & dd values
+    expect(contrastRatio(boneDim, voidRaised)).toBeGreaterThanOrEqual(4.5); // Pending summary text
+    expect(contrastRatio(boneFaint, voidRaised)).toBeGreaterThanOrEqual(4.5); // Field labels & table th
+    expect(contrastRatio(voidBg, gold)).toBeGreaterThanOrEqual(4.5); // Primary action button text
+    expect(contrastRatio(goldBright, voidRaised)).toBeGreaterThanOrEqual(4.5); // Locked badge text
+    expect(contrastRatio(greenBadge, voidRaised)).toBeGreaterThanOrEqual(4.5); // Settled/Delivered badge text
+    expect(contrastRatio(signalBadge, voidRaised)).toBeGreaterThanOrEqual(4.5); // Disputed/Cancelled badge text
+
+    // Non-text control boundary & focus indicator contrast (WCAG SC 1.4.11: >= 3.0:1)
+    expect(contrastRatio(gold, voidRaised)).toBeGreaterThanOrEqual(3.0); // Focus outline on card
+    expect(contrastRatio(goldBright, voidRaised)).toBeGreaterThanOrEqual(3.0); // Focus outline on action button
+    expect(contrastRatio(signal, voidRaised)).toBeGreaterThanOrEqual(3.0); // Error banner border
+    expect(contrastRatio(boneFaint, voidRaised)).toBeGreaterThanOrEqual(3.0); // Address chip copy button border
   });
 });

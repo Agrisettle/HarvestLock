@@ -7,8 +7,10 @@ info:
     envelopes, reading commitment state, and coordinating staged multi-party
     proposals. The API never signs a party's lifecycle transaction.
 servers:
+  - url: /v1
+    description: Version 1 public API (current).
   - url: /
-    description: Relative to the deployed API origin.
+    description: Legacy unversioned origin (deprecated; 308 redirects to /v1 during grace period).
 paths:
   /health:
     get:
@@ -358,6 +360,75 @@ paths:
                       properties:
                         memberHash: { type: string, pattern: '^[0-9a-f]{64}$' }
                         shareBps: { type: integer }
+                        payoutAddress: { type: ['string', 'null'] }
+                        hasPayoutRoute: { type: boolean }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/rung-settings:
+    get:
+      operationId: getRungSettings
+      summary: Read transparency ladder rung, Rung 3 margin sharing, and Rung 2 consent state
+      parameters:
+        - $ref: '#/components/parameters/contractId'
+      responses:
+        '200':
+          description: Rung settings and payout route readiness.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contractId, transparencyRung, coopMarginBps, rung2CoopConsented, rung2BuyerConsented, rung2Active]
+                properties:
+                  contractId: { type: string }
+                  transparencyRung: { type: integer, enum: [1, 2, 3] }
+                  coopMarginBps: { type: integer }
+                  rung2CoopConsented: { type: boolean }
+                  rung2BuyerConsented: { type: boolean }
+                  rung2Active: { type: boolean }
+                  totalMembers: { type: integer }
+                  membersWithRoutes: { type: integer }
+                  membersMissingRoutes: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: updateRungSettings
+      summary: Configure transparency ladder rung and Rung 3 cooperative service margin
+      parameters:
+        - $ref: '#/components/parameters/contractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transparencyRung]
+              properties:
+                transparencyRung: { type: integer, enum: [1, 2, 3] }
+                coopMarginBps: { type: integer, minimum: 0, maximum: 10000 }
+      responses:
+        '200':
+          description: Updated rung settings.
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/rung2/consent:
+    post:
+      operationId: consentRung2
+      summary: Record explicit cooperative or buyer consent for Rung 2 direct member payouts
+      parameters:
+        - $ref: '#/components/parameters/contractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signerPublicKey, role]
+              properties:
+                signerPublicKey: { type: string }
+                role: { type: string, enum: [cooperative, buyer] }
+      responses:
+        '200':
+          description: Consent recorded; returns updated Rung 2 consent state.
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /commitments/{contractId}/oracle-config:
     get:
@@ -572,6 +643,439 @@ paths:
                   hash: { type: string, pattern: '^[0-9a-f]{64}$' }
         '400': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation:
+    get:
+      operationId: getMediationThread
+      summary: The current dispute's mediation thread (issue #582)
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Entries oldest first; `disputed` false and no entries when the commitment isn't Disputed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [disputed, disputeDeadline, entries]
+                properties:
+                  disputed: { type: boolean }
+                  disputeDeadline: { type: [string, 'null'] }
+                  entries: { type: array, items: { $ref: '#/components/schemas/MediationEntry' } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation/messages:
+    post:
+      operationId: postMediationMessage
+      summary: Post a signed message to the thread
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorPublicKey, body, issuedAt, signature]
+              properties:
+                authorPublicKey: { type: string }
+                body: { type: string, maxLength: 2000 }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/mediation.md. }
+      responses:
+        '201': { description: Recorded., content: { application/json: { schema: { $ref: '#/components/schemas/MediationEntry' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation/offers:
+    post:
+      operationId: postMediationOffer
+      summary: Make a settlement offer (resume, or split the remaining escrow)
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorPublicKey, offerType, body, issuedAt, signature]
+              properties:
+                authorPublicKey: { type: string }
+                offerType: { type: string, enum: [resume, split] }
+                cooperativeBps: { type: integer, minimum: 0, maximum: 10000, description: Required for split, refused for resume. }
+                body: { type: string, maxLength: 2000 }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/mediation.md. }
+      responses:
+        '201': { description: Offer open., content: { application/json: { schema: { $ref: '#/components/schemas/MediationEntry' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation/offers/{offerId}/accept:
+    post:
+      operationId: acceptMediationOffer
+      summary: Accept an offer, staging its multi-party resolution proposal
+      description: >-
+        resume stages resolve_dispute (buyer, cooperative and warehouse
+        operator sign); split stages resolve_dispute_split(cooperative_bps)
+        (buyer and cooperative sign). Continue with the usual
+        propose/sign/refresh-ready/submit flow.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accepterPublicKey, issuedAt, signature]
+              properties:
+                accepterPublicKey: { type: string }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/mediation.md. }
+      responses:
+        '201':
+          description: Offer accepted and proposal staged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offer, proposal]
+                properties:
+                  offer: { $ref: '#/components/schemas/MediationEntry' }
+                  proposal: { type: object }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/mediation/offers/{offerId}/withdraw:
+    post:
+      operationId: withdrawMediationOffer
+      summary: Withdraw your own open offer
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorPublicKey, issuedAt, signature]
+              properties:
+                authorPublicKey: { type: string }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/mediation.md. }
+      responses:
+        '200': { description: Withdrawn., content: { application/json: { schema: { $ref: '#/components/schemas/MediationEntry' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/evidence/timeline:
+    get:
+      operationId: getDisputeTimeline
+      summary: The commitment's shared dispute timeline (issue #579)
+      description: >-
+        Chain events the API observed, intake records (delivery bookings and
+        lot regrades), the mediation thread and submitted evidence, oldest
+        first. Readable by the commitment's buyer, cooperative, warehouse
+        operator and arbiter, each signing `HarvestLock:dispute-timeline:<contractId>:<timestampMs>`
+        (SEP-53) for a ten-minute read, or by the operator with x-operator-key.
+        Superseded evidence stays on the timeline with `supersededBy` set.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/timelineAddress' }
+        - { $ref: '#/components/parameters/timelineTimestamp' }
+        - { $ref: '#/components/parameters/timelineSignature' }
+      responses:
+        '200':
+          description: The timeline.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [disputed, disputeDeadline, viewer, items]
+                properties:
+                  disputed: { type: boolean }
+                  disputeDeadline: { type: [string, 'null'] }
+                  viewer:
+                    type: object
+                    required: [address, role]
+                    properties:
+                      address: { type: [string, 'null'] }
+                      role: { type: string, enum: [buyer, cooperative, warehouse_operator, arbiter, operator] }
+                  items: { type: array, items: { $ref: '#/components/schemas/TimelineItem' } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/evidence:
+    post:
+      operationId: submitDisputeEvidence
+      summary: Submit signed evidence while Disputed (issue #579)
+      description: >-
+        A file (base64, at most 2 MiB), a note, or a reading, from the buyer,
+        the cooperative or the warehouse operator. The signature covers the
+        content's SHA-256 (docs/dispute-evidence.md). Evidence is never
+        edited: pass `supersedes` with the id of your own earlier entry to
+        correct it. 409 when not Disputed, on a replayed signature, or when
+        that entry is already superseded.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submitterPublicKey, kind, issuedAt, signature]
+              properties:
+                submitterPublicKey: { type: string }
+                kind: { type: string, enum: [file, note, reading] }
+                note: { type: string, maxLength: 4000, description: Required for a note; optional for a reading. }
+                label: { type: string, maxLength: 80, description: A reading's name, e.g. moisture. }
+                value: { type: string, pattern: '^-?[0-9]{1,12}(\.[0-9]{1,6})?$' }
+                unit: { type: string, maxLength: 20 }
+                fileName: { type: string, maxLength: 200 }
+                mediaType: { type: string }
+                contentBase64: { type: string, description: The file's bytes, base64. }
+                supersedes: { type: string, format: uuid }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/dispute-evidence.md. }
+      responses:
+        '201': { description: Recorded., content: { application/json: { schema: { $ref: '#/components/schemas/Evidence' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/evidence/{evidenceId}/file:
+    get:
+      operationId: getDisputeEvidenceFile
+      summary: Download a file submitted as evidence
+      description: Same readers as the timeline. Always served as an attachment, with the file's SHA-256 in x-content-sha256.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { name: evidenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/timelineAddress' }
+        - { $ref: '#/components/parameters/timelineTimestamp' }
+        - { $ref: '#/components/parameters/timelineSignature' }
+      responses:
+        '200': { description: The file's bytes., content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /arbiters/{address}/disputes:
+    get:
+      operationId: getArbiterQueue
+      summary: The disputes assigned to an arbiter (issue #580)
+      description: >-
+        Disputed commitments that name `address` as their escalation arbiter
+        (`get_escalation_config`) or fee-funded arbiter (`get_arbiter_config`),
+        and no others. The arbiter signs `HarvestLock:arbiter-queue:<address>:<timestampMs>`
+        (SEP-53) for a ten-minute read. Each item says which calls are open
+        now (`actions`), the arbiter's conflict-of-interest declaration for
+        this dispute and their rulings. Built from the commitments cache, so
+        it can trail the chain by one refresh. docs/arbiter-console.md.
+      parameters:
+        - { name: address, in: path, required: true, schema: { type: string } }
+        - { name: x-timestamp, in: header, required: true, schema: { type: string, pattern: '^[0-9]{13}$' } }
+        - { name: x-signature, in: header, required: true, description: 'Base64 SEP-53 signature over `HarvestLock:arbiter-queue:<address>:<x-timestamp>`.', schema: { type: string } }
+      responses:
+        '200':
+          description: The queue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [arbiter, disputes]
+                properties:
+                  arbiter: { type: string }
+                  disputes: { type: array, items: { $ref: '#/components/schemas/ArbiterDispute' } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/arbiter/declarations:
+    post:
+      operationId: declareArbiterConflict
+      summary: Declare whether the arbiter has a conflict of interest (issue #580)
+      description: >-
+        Required before an arbiter can accept or rule on this dispute: a
+        ruling is only built on a no-conflict declaration. A later
+        declaration replaces an earlier one; a declaration from an earlier
+        dispute on the same commitment doesn't count. 403 unless the signer
+        is one of the commitment's arbiters; 409 when not Disputed or on a
+        replayed signature.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [arbiterPublicKey, hasConflict, statement, issuedAt, signature]
+              properties:
+                arbiterPublicKey: { type: string }
+                hasConflict: { type: boolean }
+                statement: { type: string, maxLength: 2000, description: Who the arbiter knows among the parties, or that they know none. Published with any ruling. }
+                issuedAt: { type: integer, description: Unix seconds when signed; must be within 600 s of the server clock. }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/arbiter-console.md. }
+      responses:
+        '201': { description: Recorded., content: { application/json: { schema: { $ref: '#/components/schemas/ArbiterDeclaration' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/tx/accept-arbitration:
+    post:
+      operationId: buildAcceptArbitration
+      summary: Build accept_arbitration for the fee-funded arbiter (issue #580)
+      description: >-
+        Unsigned XDR for the fee-funded arbiter to accept the case and post
+        its bond, once both parties have funded the fee (phase FeeFunded).
+        Needs a no-conflict declaration first (409 otherwise).
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourcePublicKey]
+              properties:
+                sourcePublicKey: { type: string, description: The arbiter. }
+      responses:
+        '200': { description: Unsigned transaction., content: { application/json: { schema: { type: object, required: [xdr], properties: { xdr: { type: string } } } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/arbiter/rulings:
+    post:
+      operationId: createArbiterRuling
+      summary: Store a signed ruling and build its transaction (issue #580)
+      description: >-
+        `arbiter_rule` (escalation arbiter, after the negotiation window,
+        with an outcome the dispute's reason allows) or `arbiter_rule_split`
+        (fee-funded arbiter, after accepting, within the ruling window). The
+        arbiter signs the call and the SHA-256 of the ruling's reasons. Needs
+        a no-conflict declaration. Returns the stored ruling and the unsigned
+        XDR to sign and submit; the ruling is public once its transaction is
+        tied to it (`.../execution`).
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [arbiterPublicKey, method, text, issuedAt, signature]
+              properties:
+                arbiterPublicKey: { type: string }
+                method: { type: string, enum: [arbiter_rule, arbiter_rule_split] }
+                outcome: { $ref: '#/components/schemas/RulingOutcome' }
+                cooperativeBps: { type: integer, minimum: 0, maximum: 10000, description: The cooperative's share for SplitFunds; 0 otherwise. }
+                text: { type: string, maxLength: 20000, description: The ruling's reasons, published with it. }
+                issuedAt: { type: integer }
+                signature: { type: string, description: Base64 SEP-53 signature over the canonical text in docs/arbiter-console.md. }
+      responses:
+        '201':
+          description: Stored, with the transaction that carries it out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ruling, xdr]
+                properties:
+                  ruling: { $ref: '#/components/schemas/ArbiterRuling' }
+                  xdr: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/arbiter/rulings/{rulingId}/execution:
+    post:
+      operationId: recordArbiterRulingExecution
+      summary: Tie a ruling to the transaction that carried it out (issue #580)
+      description: >-
+        The transaction must have succeeded and be exactly this ruling's call
+        (method, outcome and split) on this commitment. Only the arbiter can
+        make that call, so no signature is needed here. 409 while the
+        transaction is unconfirmed, if it failed or doesn't match, or if
+        either is already tied to another.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+        - { name: rulingId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [txHash]
+              properties:
+                txHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+      responses:
+        '200': { description: The ruling, now executed., content: { application/json: { schema: { $ref: '#/components/schemas/ArbiterRuling' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/rulings:
+    get:
+      operationId: listPublicRulings
+      summary: The commitment's executed rulings, public (issue #580)
+      description: >-
+        Every ruling carried out on chain, with its text, the arbiter's
+        signature and the conflict-of-interest declaration it was made
+        under. No sign-in. Rulings whose transaction hasn't been tied to them
+        aren't listed.
+      parameters:
+        - { name: contractId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The rulings, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contractId, rulings]
+                properties:
+                  contractId: { type: string }
+                  rulings:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: '#/components/schemas/ArbiterRuling' }
+                        - { type: object, required: [declaration], properties: { declaration: { $ref: '#/components/schemas/ArbiterDeclaration' } } }
+        default: { $ref: '#/components/responses/Error' }
+  /admin/jobs/summary:
+    get:
+      operationId: getJobSummary
+      summary: Background job counts per job and status (operator, issue #588)
+      description: Unfinished and dead jobs, and jobs that succeeded in the last day. Needs x-operator-key.
+      parameters:
+        - { $ref: '#/components/parameters/operatorKey' }
+      responses:
+        '200':
+          description: Counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        status: { type: string, enum: [queued, running, succeeded, dead] }
+                        count: { type: integer }
+                        oldest: { type: string, format: date-time }
+        default: { $ref: '#/components/responses/Error' }
+  /admin/jobs:
+    get:
+      operationId: listJobs
+      summary: Background jobs, dead ones by default (operator, issue #588)
+      parameters:
+        - { $ref: '#/components/parameters/operatorKey' }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [queued, running, succeeded, dead], default: dead } }
+        - { name: name, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Most recently updated first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs: { type: array, items: { $ref: '#/components/schemas/Job' } }
+        default: { $ref: '#/components/responses/Error' }
+  /admin/jobs/{id}/retry:
+    post:
+      operationId: retryJob
+      summary: Put a dead job back on the queue with fresh attempts (operator)
+      parameters:
+        - { $ref: '#/components/parameters/operatorKey' }
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9]{1,18}$' } }
+      responses:
+        '200': { description: Queued again., content: { application/json: { schema: { $ref: '#/components/schemas/Job' } } } }
+        default: { $ref: '#/components/responses/Error' }
   /transactions/{hash}:
     get:
       operationId: getTransactionStatus
@@ -650,6 +1154,162 @@ paths:
               schema: { $ref: '#/components/schemas/PartyStanding' }
         '400': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/notifications:
+    get:
+      operationId: getCommitmentNotifications
+      summary: Member SMS delivery counts for one commitment
+      description: >-
+        Events recorded by the member SMS pipeline (issue #7) with per-status
+        message counts. Counts only, never a recipient, phone number, or member
+        hash. `suppressed` marks an event recorded as a backfill and
+        deliberately not sent.
+      parameters:
+        - $ref: '#/components/parameters/contractId'
+      responses:
+        '200':
+          description: Notification events, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      required: [event_key, occurrence, suppressed, created_at, messages]
+                      properties:
+                        event_key:
+                          type: string
+                          enum: [advance_released, checkpoint_marked, delivery_confirmed, dispute_flagged, dispute_resolved, settlement_complete]
+                        occurrence: { type: integer, minimum: 1 }
+                        suppressed: { type: boolean }
+                        created_at: { type: string, format: date-time }
+                        messages:
+                          type: object
+                          properties:
+                            pending: { type: integer }
+                            sending: { type: integer }
+                            sent: { type: integer }
+                            failed: { type: integer }
+                            skipped: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /kyb/config:
+    get:
+      operationId: getKybConfig
+      summary: Buyer KYB settings
+      responses:
+        '200':
+          description: Whether anchor verification is enforced, and by which anchors.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enforcement, trustedAnchors, validityDays]
+                properties:
+                  enforcement: { type: string, enum: ['off', enforce] }
+                  trustedAnchors: { type: array, items: { type: string } }
+                  validityDays: { type: integer }
+  /kyb/challenge:
+    post:
+      operationId: createKybChallenge
+      summary: Get a validated SEP-10 challenge for the buyer to sign
+      description: >-
+        Fetches the trusted anchor's SEP-10 challenge for `account` and checks it
+        (anchor signature, home domain, web auth domain, unsubmittable) before
+        returning it. The buyer signs it with their own wallet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, anchorDomain]
+              properties:
+                account: { type: string, description: Buyer G-address. }
+                anchorDomain: { type: string, description: One of the trusted anchors. }
+      responses:
+        '200':
+          description: Unsigned challenge.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [transaction, networkPassphrase, anchorDomain]
+                properties:
+                  transaction: { type: string }
+                  networkPassphrase: { type: string }
+                  anchorDomain: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /kyb/verify:
+    post:
+      operationId: verifyBuyerWithAnchor
+      summary: Exchange the signed challenge and record the anchor's SEP-12 status
+      description: >-
+        Submits the signed challenge to the anchor, reads SEP-12 `GET /customer`
+        with the resulting token (never stored), and records the status.
+        `verified` is true only for ACCEPTED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, anchorDomain, transaction]
+              properties:
+                account: { type: string }
+                anchorDomain: { type: string }
+                transaction: { type: string, description: Wallet-signed SEP-10 challenge XDR. }
+      responses:
+        '200':
+          description: The recorded check.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BuyerVerification'
+                  - type: object
+                    required: [verified]
+                    properties:
+                      verified: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /kyb/buyers/{address}:
+    get:
+      operationId: getBuyerVerification
+      summary: A buyer's anchor KYB status
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Current and latest verification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account, verified, current, latest]
+                properties:
+                  account: { type: string }
+                  verified: { type: boolean }
+                  current:
+                    oneOf:
+                      - $ref: '#/components/schemas/BuyerVerification'
+                      - type: 'null'
+                  latest:
+                    oneOf:
+                      - $ref: '#/components/schemas/BuyerVerification'
+                      - type: 'null'
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
 components:
   parameters:
     contractId:
@@ -664,6 +1324,30 @@ components:
       required: true
       description: Stellar transaction hash, exactly 64 hexadecimal characters.
       schema: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
+    timelineAddress:
+      name: x-address
+      in: header
+      required: false
+      description: The reader's G-address (a party or the arbiter). Omit when sending x-operator-key.
+      schema: { type: string }
+    timelineTimestamp:
+      name: x-timestamp
+      in: header
+      required: false
+      description: Milliseconds since epoch, 13 digits, within ten minutes of the server clock.
+      schema: { type: string, pattern: '^[0-9]{13}$' }
+    timelineSignature:
+      name: x-signature
+      in: header
+      required: false
+      description: Base64 SEP-53 signature over `HarvestLock:dispute-timeline:<contractId>:<x-timestamp>`.
+      schema: { type: string }
+    operatorKey:
+      name: x-operator-key
+      in: header
+      required: true
+      description: OPERATOR_API_KEY.
+      schema: { type: string }
   responses:
     Xdr:
       description: Unsigned transaction envelope XDR.
@@ -701,6 +1385,176 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    RulingOutcome:
+      type: string
+      enum: [Resume, CancelAndRefund, ForfeitToBuyer, DefaultToCooperative, SplitFunds, SettleAsAttested]
+    ArbiterDeclaration:
+      type: object
+      required: [id, arbiter, hasConflict, statement, signedMessage, signature, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        arbiter: { type: string }
+        hasConflict: { type: boolean }
+        statement: { type: string }
+        signedMessage: { type: string }
+        signature: { type: string }
+        createdAt: { type: string, format: date-time }
+    ArbiterRuling:
+      type: object
+      required: [id, arbiter, declarationId, method, outcome, cooperativeBps, text, textSha256, signedMessage, signature, createdAt, txHash, executedAt]
+      properties:
+        id: { type: string, format: uuid }
+        arbiter: { type: string }
+        declarationId: { type: string, format: uuid }
+        method: { type: string, enum: [arbiter_rule, arbiter_rule_split] }
+        outcome: { $ref: '#/components/schemas/RulingOutcome' }
+        cooperativeBps: { type: integer }
+        text: { type: string }
+        textSha256: { type: string }
+        signedMessage: { type: string }
+        signature: { type: string }
+        createdAt: { type: string, format: date-time }
+        txHash: { type: [string, 'null'] }
+        executedAt: { type: [string, 'null'], format: date-time }
+    ArbiterDispute:
+      type: object
+      required: [contractId, buyer, cooperative, warehouseOperator, disputeDeadline, reason, escalated, arbitration, fee, actions, declaration, rulings]
+      properties:
+        contractId: { type: string }
+        buyer: { type: string }
+        cooperative: { type: string }
+        warehouseOperator: { type: string }
+        disputeDeadline: { type: string }
+        reason: { type: [string, 'null'], description: The contract's DisputeReason. }
+        escalated: { type: boolean }
+        arbitration:
+          type: [object, 'null']
+          properties:
+            phase: { type: string, enum: [None, Funding, FeeFunded, Accepted] }
+            rulingDeadline: { type: string }
+            bondHeld: { type: string }
+        fee:
+          type: [object, 'null']
+          description: The fee-funded arbiter's terms, when that is this arbiter.
+          properties:
+            amount: { type: string }
+            bondAmount: { type: string }
+            rulingWindowSecs: { type: string }
+        actions:
+          type: object
+          properties:
+            rule:
+              type: [object, 'null']
+              properties:
+                method: { type: string, enum: [arbiter_rule] }
+                outcomes: { type: array, items: { $ref: '#/components/schemas/RulingOutcome' } }
+                opensAfter: { type: [integer, 'null'] }
+                open: { type: boolean }
+            accept:
+              type: [object, 'null']
+              properties:
+                open: { type: boolean }
+                phase: { type: string }
+            ruleSplit:
+              type: [object, 'null']
+              properties:
+                method: { type: string, enum: [arbiter_rule_split] }
+                deadline: { type: [integer, 'null'] }
+                open: { type: boolean }
+        declaration: { oneOf: [{ $ref: '#/components/schemas/ArbiterDeclaration' }, { type: 'null' }] }
+        rulings: { type: array, items: { $ref: '#/components/schemas/ArbiterRuling' } }
+    Evidence:
+      type: object
+      required: [id, disputeDeadline, submitter, role, kind, contentSha256, signedMessage, signature, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        disputeDeadline: { type: string, description: The dispute it was submitted under. }
+        submitter: { type: string }
+        role: { type: string, enum: [buyer, cooperative, warehouse_operator] }
+        kind: { type: string, enum: [file, note, reading] }
+        note: { type: [string, 'null'] }
+        reading:
+          oneOf:
+            - type: 'null'
+            - type: object
+              properties:
+                label: { type: string }
+                value: { type: string }
+                unit: { type: [string, 'null'] }
+        file:
+          oneOf:
+            - type: 'null'
+            - type: object
+              properties:
+                name: { type: string }
+                mediaType: { type: string }
+                sizeBytes: { type: integer }
+                sha256: { type: string }
+        contentSha256: { type: string }
+        supersedes: { type: [string, 'null'], format: uuid }
+        supersededBy: { type: [string, 'null'], format: uuid }
+        signedMessage: { type: string }
+        signature: { type: string }
+        createdAt: { type: string, format: date-time }
+    TimelineItem:
+      type: object
+      required: [id, at, source, type, actor, detail]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time, description: For chain events, when the API observed the change. }
+        source: { type: string, enum: [chain, intake, mediation, evidence] }
+        type:
+          type: string
+          description: >-
+            chain: an sms_events key (delivery_confirmed, dispute_flagged...);
+            intake: delivery_slot_booked, delivery_slot_cancelled or lot_regraded;
+            mediation: message, offer or a system event key; evidence: file, note or reading.
+        actor: { type: [string, 'null'] }
+        detail: { type: object, description: Source-specific fields; for evidence, the Evidence object. }
+    Job:
+      type: object
+      required: [id, name, status, attempts, maxAttempts, runAt, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string, description: e.g. payouts.run, payouts.reconcile, maintenance.nightly, jobs.prune }
+        status: { type: string, enum: [queued, running, succeeded, dead] }
+        attempts: { type: integer }
+        maxAttempts: { type: integer }
+        runAt: { type: string, format: date-time }
+        lockedBy: { type: [string, 'null'] }
+        leaseExpiresAt: { type: [string, 'null'], format: date-time }
+        lastError: { type: [string, 'null'] }
+        payload: { type: object }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    MediationEntry:
+      type: object
+      required: [id, kind, author, body, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [message, offer, system] }
+        author: { type: [string, 'null'] }
+        body: { type: string, description: Text, or for system entries an event key (offer_accepted, offer_withdrawn, offer_superseded). }
+        offerType: { type: [string, 'null'], enum: [resume, split, null] }
+        cooperativeBps: { type: [integer, 'null'] }
+        status: { type: [string, 'null'], enum: [open, accepted, withdrawn, superseded, null] }
+        acceptedBy: { type: [string, 'null'] }
+        proposalId: { type: [string, 'null'] }
+        offerId: { type: [string, 'null'], description: For system entries, the offer the event is about. }
+        signedMessage: { type: [string, 'null'] }
+        signature: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+    BuyerVerification:
+      type: object
+      required: [account, anchor_domain, sep12_status, sep12_customer_id, checked_at, expires_at]
+      properties:
+        account: { type: string }
+        anchor_domain: { type: string }
+        sep12_status: { type: string, enum: [ACCEPTED, PROCESSING, NEEDS_INFO, REJECTED] }
+        sep12_customer_id: { type: ['string', 'null'] }
+        checked_at: { type: string, format: date-time }
+        expires_at: { type: ['string', 'null'], format: date-time }
     Error:
       type: object
       required: [statusCode, error, message]

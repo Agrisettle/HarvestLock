@@ -184,5 +184,79 @@ hidden otherwise. 7 new component tests, same conventions as
 `CancelSection.test.tsx`'s. Same Freighter-extension honesty note as
 every write action here applies — see above.
 
+**FX estimate as a range** (`src/components/FxEstimateSection.tsx`,
+`src/fxEstimate.ts`, issue #8): PRD §4.2's must-have "Reflector FX
+display as a range, labelled an estimate". For an oracle-configured
+commitment, the detail view reads `GET .../oracle-config` and the live
+`GET .../oracle-rate`. It shows what `denominated_amount` converts to in
+the settlement token as a ±5% range, labelled "Estimate, not a quote".
+The midpoint uses the contract's own `resolve_fx_shortfall` formula
+(integer math, Reflector `decimals = 14`), unit-tested against the
+contract doc comment's worked example. The band is a fixed display
+choice, not a forecast: the API exposes no quote history to derive one
+from, and the copy says the real rate can land outside it. Before
+delivery it assumes full delivery at the top grade; once `Delivered` it
+uses the real `settlement_bps`; once `fx_resolved` it shows the real
+on-chain figure (and any shortfall) instead of an estimate. A stale or
+missing quote shows why there's no estimate rather than a number. Plain
+deals render nothing. The create form can't quote anything yet (the rate
+route is per-commitment), so its FX group explains the exposure and
+points to the estimate on the new commitment's page. Checked in a real
+headless Chromium against mocked API responses, not against live
+Reflector.
+
+**Dispute timeline** (`src/components/EvidenceTimeline.tsx`, `src/evidence.ts`,
+issue #579): in the dispute section while a commitment is `Disputed`.
+After one wallet signature (good for ten minutes), the party sees chain
+events, warehouse intake, the mediation thread and every party's
+evidence in one list. It can add a note, a reading or a photo or
+document of up to 2 MB, each signed over its SHA-256, and can correct its
+own entries by superseding them. `src/evidence.ts` is byte-identical
+across buyer-app, coop-pwa and warehouse-app. See
+[`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+**FX scenario simulator** (`src/components/FxScenarioSimulator.tsx`,
+`fxScenario` in `src/fxEstimate.ts`, issue #576): under the FX estimate,
+a table of what each party gets with no move and with the price asset
+±10/30/50% against the settlement token, plus a slider (-90% to +200%)
+for any other move. The cooperative's amount in the price asset is fixed
+(PRD §4.2 option (b)); the buyer's total, and the top-up or refund
+against the escrowed `total_amount`, move with the rate. The scenario
+rate goes through `fxEstimate`'s own conversion, so the simulator and
+the estimate can't disagree. The slider sits outside the estimate's live
+region, so moving it doesn't re-announce the whole estimate. Not
+modelled, because the API doesn't expose them: an agreed FX collar
+(`fx_floor`/`fx_cap`), a floor price, and tranches the buyer already
+reclaimed; each can only shrink a top-up, and the copy says so.
+coop-pwa shows the same figures from a checked copy of `fxEstimate.ts`.
+**Mediation thread** (`src/components/MediationThread.tsx`, `src/mediation.ts`,
+issue #582): inside the dispute section while a commitment is
+`Disputed`, a thread where the parties post messages and settlement
+offers, each signed in Freighter (`signMessage`, SEP-53), since the API
+has no session to identify them. An offer either resumes the deal or
+splits the remaining escrow by a percentage. Another party accepting it
+stages the matching resolution, which the dispute section's existing
+approve/finalize buttons complete; a split's status text says it's a
+split. See [`../docs/mediation.md`](../docs/mediation.md).
+
+**Accessibility pass** (issue #9, alongside coop-pwa and warehouse-app):
+skip-to-content link matching `site/`'s, `<main>` focusable as its
+target, `role="alert"`/`role="status"` on every error, loading and
+"waiting for the other party" message, list semantics fixed on the
+commitment list, and heading levels that no longer skip from h1 to h3.
+Verified in real headless Chromium, not just jsdom: a keyboard tab-through
+of the list, detail and create-form views (every stop shows a focus
+ring), and axe-core's WCAG 2.0/2.1 A+AA and best-practice rules including
+rendered colour contrast, 0 violations. Wallet-gated controls were
+reached by stubbing Freighter's page messaging, which never signs
+anything and doesn't replace the manual Freighter QA issues. `axe-core`
+is now a dev dependency here too, as in the other two apps.
+
+**Dispute approve/finalize QA** (issues #50/#51): `DisputeSection` now
+follows a `202 PENDING` finalize submit through `GET /transactions/:hash`
+and sequences its 10 s proposal poll against signature POSTs, so a stale
+GET can't re-offer an already-signed auth entry. Write-ups and the remaining
+real-extension checklist are in `docs/qa/issue-50-approve-dispute-resolution.md`
+and `docs/qa/issue-51-finalize-dispute-resolution.md`.
+
 **Deferred**: auth, ERP integration (see above) — neither exists yet,
 don't assume it does.

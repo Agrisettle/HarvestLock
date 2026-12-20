@@ -2,6 +2,9 @@
   "name": "harvestlock",
   "private": true,
   "version": "0.0.0",
+  "scripts": {
+    "generate:api-client": "node scripts/generate-api-client.mjs"
+  },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   }

@@ -72,13 +72,13 @@ export function CommitmentList({
   onLoadMore?: () => void;
 }) {
   if (loading) {
-    return <div className="loading-state">Loading commitments…</div>;
+    return <div className="loading-state" role="status" aria-live="polite">Loading commitments…</div>;
   }
 
   if (error) {
     // `api.ts` throws `${path} -> ${status}: ${body}` — specific, not a
     // generic "something went wrong" (see api.ts's get/post).
-    return <div className="error-banner">{error}</div>;
+    return <div className="error-banner" role="alert">{error}</div>;
   }
 
   if (commitments.length === 0) {
@@ -91,21 +91,47 @@ export function CommitmentList({
 
   return (
     <div>
-      <button className="refresh-button" onClick={() => downloadCsv(commitments)}>
+      <button type="button" className="refresh-button" onClick={() => downloadCsv(commitments)}>
         Download CSV
       </button>
-      <div className="commitment-list">
+      <div className="commitment-list" role="list" aria-label="Commitments">
+        {/* role="listitem" wrappers: a role="list" may only own listitems,
+            not the buttons directly (axe aria-required-children, found in a
+            real-browser pass for issue #9). No aria-label: the accessible
+            name comes from the row's own text, so it always contains what
+            a sighted user sees and voice-control users can say it (WCAG
+            2.5.3; an aria-label here tripped axe label-content-name-
+            mismatch). The full contract ID rides along visually hidden. */}
         {commitments.map((c) => (
-          <button key={c.id} className="commitment-row" onClick={() => onSelect(c.contract_id)}>
-            {/* copyable=false: this row is itself a <button> -- a nested
-                <button> for the copy control would be invalid HTML. */}
-            <AddressChip address={c.contract_id} copyable={false} className="contract-id" />
-            <StatusBadge status={c.status} />
-          </button>
+          <div role="listitem" key={c.id}>
+            <button
+              type="button"
+              className="commitment-row"
+              onClick={() => onSelect(c.contract_id)}
+            >
+              {/* copyable=false: this row is itself a <button> -- a nested
+                  <button> for the copy control would be invalid HTML. */}
+              <AddressChip address={c.contract_id} copyable={false} className="contract-id" />
+              {/* The badge is visual; its status is spoken via the sr-only
+                  text instead, so it can be separated cleanly from the ID. */}
+              <span aria-hidden="true">
+                <StatusBadge status={c.status} />
+              </span>
+              <span className="sr-only">
+                , status {c.status}, contract ID {c.contract_id}
+              </span>
+            </button>
+          </div>
         ))}
       </div>
       {hasMore && onLoadMore && (
-        <button className="load-more-button" onClick={onLoadMore} disabled={loadingMore}>
+        <button
+          type="button"
+          className="load-more-button"
+          onClick={onLoadMore}
+          disabled={loadingMore}
+          aria-busy={loadingMore}
+        >
           {loadingMore ? "Loading more…" : "Load more"}
         </button>
       )}

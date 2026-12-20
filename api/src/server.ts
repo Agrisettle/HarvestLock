@@ -1,16 +1,113 @@
 import Fastify, { type FastifyBaseLogger } from "fastify";
 import cors from "@fastify/cors";
+import { bucket, identity, budget, WindowStore, onExceeded } from "./limits.js";
+import { registerSponsor } from "./stellar/coopSponsor.js";
+import { registerPayoutRoutes } from "./payouts/routes.js";
+import { registerSdpWebhookRoutes } from "./payouts/webhooks.js";
+import { createSettlementBatch, settledPayoutAmount } from "./payouts/payouts.js";
+import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
+import { registerAdminRoutes } from "./admin/routes.js";
 import { StrKey, Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { getAllocation, getCommitment, getOracleConfig, getOracleRate, type Commitment } from "./stellar/client.js";
+import {
+  clearReadCache,
+  getAllocation,
+  getCommitment,
+  getAvailableActionsRaw,
+  getOracleConfig,
+  getOracleRate,
+  type Commitment,
+} from "./stellar/client.js";
 import { assertDeployerBalance, deployContractInstance, initializeArgs } from "./stellar/deploy.js";
 import { buildInvokeTransaction, buildPaymentTransaction, submitSignedTransaction, getTransactionStatus } from "./stellar/tx.js";
 import { upsertCommitment, listCommitments, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./db/commitments.js";
 import { pool } from "./db/pool.js";
+import { resolveAvailableActions } from "./availableActions.js";
+import { buildIcs, deadlineEvents } from "./calendar.js";
+import { createFeed, findActiveFeed, revokeFeed, syncFeedEvents, FeedLimitError } from "./db/calendarFeeds.js";
+import {
+  createDraft,
+  deleteDraft,
+  getDraft,
+  sanitizeDraft,
+  updateDraft,
+  DraftValidationError,
+} from "./db/commitmentDrafts.js";
 import { HttpError, BadRequestError, NotFoundError, ForbiddenError, ConfigurationError, ContractError } from "./errors.js";
 import { applyReputationConsequences, getStanding } from "./reputation.js";
+import {
+  notifyCommitmentObserved,
+  getNotificationSummary,
+  smsLocaleFromEnv,
+  ussdShortCodeFromEnv,
+  queueAllocationRecordedMessages,
+  deliverPendingMessages,
+  type NotificationConfig,
+} from "./notifications.js";
+import { smsProviderFromEnv, type SmsProvider } from "./sms/provider.js";
+import { registerSmsWebhookRoutes } from "./sms/webhooks.js";
+import { whatsAppProviderFromEnv, type WhatsAppProvider } from "./whatsapp/provider.js";
+import { registerUssdRoutes } from "./ussd/session.js";
+import {
+  checkVerifiedBuyersKybStatus,
+  kybConfigFromEnv,
+  createKybChallenge,
+  verifyBuyerWithAnchor,
+  getBuyerKybNotifications,
+  getBuyerVerification,
+  handleSep12Webhook,
+  requireKybVerified,
+  defaultKybDeps,
+  type KybConfig,
+  type KybDeps,
+} from "./kyb.js";
+import {
+  formatWithholdingReportCsv,
+  generateWithholdingReport,
+  recordWithholdingPayment,
+  type RecordWithholdingInput,
+} from "./withholdingTax.js";
+import {
+  bookDeliverySlot,
+  getWarehouseCalendar,
+  setWarehouseCapacity,
+} from "./warehouseBookings.js";
+import {
+  getLotRegradeHistory,
+  getRegradeNotifications,
+  regradeLot,
+} from "./lotRegrades.js";
+import { networkPassphrase, rpcPool } from "./stellar/rpc.js";
+import {
+  createExposureLimit,
+  listExposureLimits,
+  deleteExposureLimit,
+  checkExposure,
+  recordExposureCommitment,
+} from "./exposureLimits.js";
+import { InviteError, inviteStore } from "./invites.js";
+import {
+  computeImpactStats,
+  createStatsCache,
+  readChainStates,
+  statsNetwork,
+  PAYOUT_DURATIONS_SQL,
+  STATS_COMMITMENTS_SQL,
+  type ImpactStats,
+  type StatsCommitmentRow,
+} from "./stats.js";
+import { mediationRoutes } from "./mediationRoutes.js";
+import { evidenceRoutes } from "./evidenceRoutes.js";
+import { monitoringRoutes } from "./monitoringRoutes.js";
+import { lotRoutes } from "./lotRoutes.js";
+import { bindLotForDelivery, getLot } from "./lots.js";
+import { createObjectStore, type ObjectStore } from "./objectStore.js";
+import { arbiterRoutes } from "./arbiterRoutes.js";
+import { appealsRoutes } from "./appealsRoutes.js";
+import { profileRoutes } from "./profileRoutes.js";
+import { jobRoutes } from "./jobs/routes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -30,6 +127,7 @@ import {
 import {
   stageAllocationMembers,
   recordAllocationMembers,
+  getAllocationMembers,
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
@@ -54,6 +152,13 @@ import {
  * server fault. Checked with StrKey.isValidContract, not a regex, since
  * that's the network's own validation, not a guess at its format.
  */
+/** Masks bearer tokens in request paths before they reach the logs. */
+export function redactSecretPaths(url: string): string {
+  return url
+    .replace(/(\/calendar\/)[^/?#]+/, "$1[redacted]")
+    .replace(/(\/calendar-feeds\/)[^/?#]+/, "$1[redacted]");
+}
+
 function requireValidContractId(contractId: string): void {
   if (!StrKey.isValidContract(contractId)) {
     throw new BadRequestError(`not a valid contract ID: ${contractId}`);
@@ -128,6 +233,11 @@ interface SubmitSideEffects {
 async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects, txHash?: string): Promise<void> {
   if (effects.refreshContractId) {
     const refreshContractId = effects.refreshContractId;
+    // A read from moments before the submit can still be in the 5 s read
+    // cache (particularly with an injected wallet that signs instantly).
+    // Dropping it here makes the post-submit refresh a real chain read, so
+    // the API's own cache and the frontend both see the committed state.
+    clearReadCache();
     await getCommitment(refreshContractId)
       .then((commitment) =>
         upsertCommitment(refreshContractId, commitment).then(({ previousStatus }) => {
@@ -169,11 +279,21 @@ async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSid
   // actually landed on-chain -- see stageAllocationMembers's doc comment
   // for why this waits until here instead of writing at build time.
   if (effects.allocationContractId && effects.allocationMembers) {
-    await recordAllocationMembers(effects.allocationContractId, effects.allocationMembers).catch(
-      (err: unknown) => {
+    const contractId = effects.allocationContractId;
+    await recordAllocationMembers(contractId, effects.allocationMembers)
+      .then(async (recorded) => {
+        // #551: each member's own entitlement SMS (share + USSD PIN),
+        // sent once as soon as their row exists -- not gated on any
+        // commitment status transition, unlike every other event.
+        await queueAllocationRecordedMessages(contractId, recorded, notifications.locale, notifications.ussdShortCode ?? "");
+        await deliverPendingMessages(notifications.provider, {
+          contractId,
+          whatsAppProvider: notifications.whatsAppProvider,
+        });
+      })
+      .catch((err: unknown) => {
         log.warn({ err }, "failed to persist allocation member phone numbers");
-      },
-    );
+      });
   }
   if (effects.supplierPaymentId && effects.voucherRedemptionIds && txHash) {
     await confirmSupplierPayment(
@@ -384,8 +504,100 @@ interface InitializeBody {
   sourcePublicKey: string;
 }
 
-export async function buildServer() {
-  const app = Fastify({ logger: true });
+export interface BuildServerOptions {
+  /**
+   * Overrides the SMS gateway chosen from SMS_PROVIDER. Tests use it to
+   * capture messages; production leaves it unset.
+   */
+  smsProvider?: SmsProvider;
+  /** Overrides the WhatsApp gateway chosen from WHATSAPP_PROVIDER (#548). Tests use it to capture messages. */
+  whatsAppProvider?: WhatsAppProvider;
+  /** Overrides KYB env config and the anchor network layer (tests). */
+  kybConfig?: KybConfig;
+  kybDeps?: KybDeps;
+  /** Overrides how `GET /stats` computes its figures (tests); production reads Postgres and the chain. */
+  statsLoader?: () => Promise<ImpactStats>;
+  /** Content-addressed object storage for evidence and lot photos (#535); tests inject one. */
+  objectStore?: ObjectStore;
+  /** Pins the arbiter routes' clock, in unix seconds (tests). */
+  arbiterNowSecs?: () => number;
+
+}
+
+/** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
+async function loadImpactStats(): Promise<ImpactStats> {
+  const { rows } = await pool.query<StatsCommitmentRow>(STATS_COMMITMENTS_SQL);
+  const chain = await readChainStates(
+    rows.map((r) => r.contract_id),
+    (contractId) => getCommitment(contractId),
+  );
+  const durations = await pool.query<{ secs: number }>(PAYOUT_DURATIONS_SQL);
+  return computeImpactStats({
+    rows,
+    chain,
+    payoutDurationsSecs: durations.rows.map((r) => Number(r.secs)),
+    network: statsNetwork(networkPassphrase),
+    now: new Date(),
+  });
+}
+
+export async function buildServer(options: BuildServerOptions = {}) {
+  // Every log line carries the active trace and span ids when tracing is on
+  // (issue #587, docs/tracing.md), so a log line leads straight to its trace.
+  const app = Fastify({
+    logger: {
+      mixin() {
+        const ids = currentTraceIds();
+        return ids ? { trace_id: ids.traceId, span_id: ids.spanId } : {};
+      },
+      serializers: {
+        // Calendar feed tokens are bearer secrets that travel in the URL;
+        // keep them out of access logs.
+        req(req) {
+          return {
+            method: req.method,
+            url: redactSecretPaths(req.url ?? ""),
+            hostname: req.hostname,
+            remoteAddress: req.ip,
+            remotePort: req.socket?.remotePort,
+          };
+        },
+      },
+    },
+  });
+
+  // Keep the exact JSON bytes for webhook signature checks while preserving
+  // normal parsed JSON for every other route.
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    const raw = typeof body === "string" ? body : "";
+    (req as typeof req & { rawBody?: string }).rawBody = raw;
+    if (!raw.trim()) return done(null, {});
+    try {
+      done(null, JSON.parse(raw));
+    } catch {
+      // Keep Fastify's default wording and 400 status for malformed JSON.
+      const bad = new Error("Body is not valid JSON but content-type is set to 'application/json'") as Error & {
+        statusCode?: number;
+      };
+      bad.statusCode = 400;
+      done(bad, undefined);
+    }
+  });
+
+  // Resolved once at boot so a misconfigured gateway (SMS_PROVIDER=termii
+  // without its key, an unknown SMS_LOCALE) fails the process at startup,
+  // not on the first farmer-facing event weeks later.
+  const notifications: NotificationConfig = {
+    provider: options.smsProvider ?? smsProviderFromEnv(),
+    locale: smsLocaleFromEnv(),
+    whatsAppProvider: options.whatsAppProvider ?? whatsAppProviderFromEnv(),
+    ussdShortCode: ussdShortCodeFromEnv(),
+  };
+  // Same boot-time resolution for buyer KYB (src/kyb.ts): enforcing
+  // with no trusted anchor configured is refused here rather than
+  // silently blocking every new commitment.
+  const kyb: KybConfig = options.kybConfig ?? kybConfigFromEnv(networkPassphrase);
+  const kybDeps: KybDeps = options.kybDeps ?? defaultKybDeps;
 
   // Never reflect arbitrary Origin headers. Set CORS_ORIGINS to a comma-
   // separated list of exact frontend origins once deployment domains are
@@ -393,33 +605,13 @@ export async function buildServer() {
   // not authentication: transaction writes still rely on contract auth.
   app.register(cors, { origin: configuredCorsOrigins() });
 
-  // Global, per-IP -- a normal single-signer transaction takes two API
-  // calls (build XDR, submit signed XDR); wallet signing is local. A
-  // staged three-party transaction takes at most four (propose, two
-  // signer submissions, final submit). The 100/minute ceiling therefore
-  // allows 25 staged transactions/minute before polling; a waiting
-  // proposal's 10-second poll costs six requests/minute per active client.
-  // This is a starting abuse-control budget, not a measured capacity
-  // claim; all clients behind one NAT share it. Revisit from production
-  // traffic before a pilot and use a shared store if multiple API
-  // instances must enforce one per-IP budget. Skipped in tests so suites'
-  // rapid-fire requests against one shared `app` don't trip it.
-  //
-  // The `await` on register() is load-bearing, not decoration:
-  // @fastify/rate-limit attaches itself via an `onRoute` hook (see its
-  // index.js), and Fastify runs onRoute hooks synchronously at
-  // route-definition time. An un-awaited app.register() defers the
-  // plugin body until boot -- i.e. after every route below was already
-  // defined -- so the hook saw zero routes and the limiter silently
-  // never engaged: verified pre-fix that 110 rapid requests produced no
-  // 429 and not a single x-ratelimit-* header on any response. This is
-  // also why the plugin's own README always shows
-  // `await fastify.register(...)`. A 429 from this limiter does carry
-  // `Retry-After` (seconds remaining in the window) -- observed and
-  // documented in api/README.md's "Rate limiting" section, which is
-  // what the three frontends' backoff logic should key off.
+  // Await registration before defining routes so onRoute installs the hook.
   if (process.env.NODE_ENV !== "test") {
-    await app.register(rateLimit, { max: 100, timeWindow: "1 minute" });
+    installAudit(app);
+    await app.register(rateLimit, {
+      store: WindowStore, timeWindow: 60_000, max: budget, onExceeded,
+      keyGenerator: req => bucket(req.method, req.routeOptions.url ?? "") + ":" + identity(req),
+    });
   }
 
   // Explicit, not left to Fastify's own default handler (audit finding,
@@ -443,6 +635,21 @@ export async function buildServer() {
   // value back in its error message, and this project's own testing of
   // a pg connection failure showed an empty `.message`, not connection
   // detail -- see api/HANDOFF.md.
+  // The trace id on every response, and in every error body below, so a
+  // user's report of a failed request can be found in the tracing backend.
+  app.addHook("onSend", async (_req, reply, payload) => {
+    const ids = currentTraceIds();
+    if (ids) reply.header("x-trace-id", ids.traceId);
+    return payload;
+  });
+
+  // Error bodies gain `traceId` only when tracing is on, so the envelope
+  // is unchanged otherwise.
+  const withTrace = <T extends object>(body: T): T & { traceId?: string } => {
+    const ids = currentTraceIds();
+    return ids ? { ...body, traceId: ids.traceId } : body;
+  };
+
   app.setErrorHandler((err, req, reply) => {
     // {statusCode, error, message} -- Fastify's own default shape, matched
     // exactly (not `{ error: message }`, a real mistake caught by every
@@ -450,27 +657,29 @@ export async function buildServer() {
     // for a thrown HttpError -- this handler replaces Fastify's default,
     // it isn't free to invent a different one).
     if (err instanceof ContractError) {
-      return reply.code(err.statusCode).send({
-        statusCode: err.statusCode,
-        error: STATUS_CODES[err.statusCode],
-        message: err.message,
-        contractError: err.contractError,
-      });
+      return reply.code(err.statusCode).send(
+        withTrace({
+          statusCode: err.statusCode,
+          error: STATUS_CODES[err.statusCode],
+          message: err.message,
+          contractError: err.contractError,
+        }),
+      );
     }
     if (err instanceof HttpError) {
-      return reply.code(err.statusCode).send({ statusCode: err.statusCode, error: STATUS_CODES[err.statusCode], message: err.message });
+      return reply.code(err.statusCode).send(withTrace({ statusCode: err.statusCode, error: STATUS_CODES[err.statusCode], message: err.message }));
     }
     if (err instanceof ConfigurationError) {
       req.log.error(err, "configuration error");
       return reply
         .code(500)
-        .send({ statusCode: 500, error: STATUS_CODES[500], message: "server is misconfigured — check the deployment logs" });
+        .send(withTrace({ statusCode: 500, error: STATUS_CODES[500], message: "server is misconfigured — check the deployment logs" }));
     }
     req.log.error(err);
     const message = err instanceof Error ? err.message : String(err);
     const statusCode =
       err instanceof Error && "statusCode" in err && typeof err.statusCode === "number" ? err.statusCode : 500;
-    return reply.code(statusCode).send({ statusCode, error: STATUS_CODES[statusCode], message });
+    return reply.code(statusCode).send(withTrace({ statusCode, error: STATUS_CODES[statusCode], message }));
   });
 
   // Fastify leaves `req.body` undefined for a request that declares no
@@ -497,8 +706,71 @@ export async function buildServer() {
       app.log.error({ err }, "health check could not reach Postgres");
     }
 
+    // Public endpoint: expose health and latency only. Provider URLs can embed
+    // API keys and raw error text can leak internals, so neither is returned.
+    const providers = rpcPool.getMetrics().map((p, i) => ({
+      name: `provider-${i + 1}`,
+      healthy: p.healthy,
+      latencyMs: p.latencyMs,
+      consecutiveFailures: p.consecutiveFailures,
+    }));
+    const healthyRpcCount = providers.filter((p) => p.healthy).length;
+    const rpcStatus: "ok" | "degraded" | "unavailable" =
+      healthyRpcCount === 0
+        ? "unavailable"
+        : healthyRpcCount < providers.length
+          ? "degraded"
+          : "ok";
+
+    const smsConfigured = Boolean(process.env.SMS_PROVIDER_URL || process.env.TWILIO_ACCOUNT_SID);
+    const smsStatus: "ok" | "unconfigured" = smsConfigured ? "ok" : "unconfigured";
+
+    const incidents: Array<{
+      id: string;
+      title: string;
+      status: string;
+      updatedAt: string;
+      message: string;
+    }> = [];
+    const now = new Date().toISOString();
+    if (database === "unavailable") {
+      incidents.push({
+        id: "db-unavailable",
+        title: "Database connectivity issue",
+        status: "investigating",
+        updatedAt: now,
+        message: "API cannot reach the primary PostgreSQL database.",
+      });
+    }
+    if (rpcStatus === "unavailable") {
+      incidents.push({
+        id: "rpc-unavailable",
+        title: "Stellar RPC providers unreachable",
+        status: "investigating",
+        updatedAt: now,
+        message: "All configured Stellar RPC providers are currently unhealthy.",
+      });
+    }
+
+    // Liveness stays tied to the database alone: an RPC outage is reported in
+    // the payload but must not make orchestrators pull the API out of rotation.
     const ok = database === "ok";
-    return reply.code(ok ? 200 : 503).send({ ok, checks: { api: "ok", database } });
+    return reply.code(ok ? 200 : 503).send({
+      ok,
+      updatedAt: now,
+      checks: {
+        api: "ok",
+        database,
+        rpc: {
+          status: rpcStatus,
+          providers,
+        },
+        sms: {
+          status: smsStatus,
+        },
+      },
+      incidents,
+    });
   });
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
@@ -654,6 +926,11 @@ export async function buildServer() {
   // (ConfigurationError, deliberately a 500) and the network itself.
   // Per-route limit, far below the global one: every call spends real XLM
   // from the deployer, which also pays for every read simulation.
+  registerSponsor(app);
+  registerPayoutRoutes(app);
+  registerSdpWebhookRoutes(app);
+  registerSmsWebhookRoutes(app);
+  registerUssdRoutes(app);
   const deployRateLimit = {
     max: Number(process.env.DEPLOY_RATE_LIMIT_MAX ?? 5),
     timeWindow: Number(process.env.DEPLOY_RATE_LIMIT_WINDOW_MS ?? 10 * 60_000),
@@ -672,7 +949,7 @@ export async function buildServer() {
       const b = req.body;
 
       requireValidPublicKey(b.buyer, "buyer");
-      requireValidPublicKey(b.cooperative, "cooperative");
+      if (typeof b.cooperative !== "string" || !StrKey.isValidContract(b.cooperative)) requireValidPublicKey(b.cooperative, "cooperative");
       requireValidPublicKey(b.warehouseOperator, "warehouseOperator");
       requireValidContractId(b.token);
       // The transaction source account the unsigned XDR is built against
@@ -680,6 +957,9 @@ export async function buildServer() {
       requireValidPublicKey(b.sourcePublicKey, "sourcePublicKey");
       await requireNotBarred(b.buyer, "buyer");
       await requireNotBarred(b.cooperative, "cooperative");
+      // PRD §4.5: buyers are anchor-KYB'd before they can lock money in.
+      // A no-op unless KYB_ENFORCEMENT=enforce (see src/kyb.ts).
+      await requireKybVerified(kyb, b.buyer, "buyer");
 
       // Audited for the #201 bad-input sweep. Every conversion below used
       // to trust its input type and let the failure happen inside
@@ -866,6 +1146,8 @@ export async function buildServer() {
       requireValidContractId(contractId);
       requireValidPublicKey(req.body.newBuyer, "newBuyer");
       requireValidPublicKey(req.body.sourcePublicKey, "sourcePublicKey");
+      // PRD §4.8: the position is transferable "to another KYB-verified buyer".
+      await requireKybVerified(kyb, req.body.newBuyer, "newBuyer");
 
       const xdr = await buildInvokeTransaction({
         contractId,
@@ -885,25 +1167,78 @@ export async function buildServer() {
   // staging needed, unlike cancel/reassign_buyer.
   app.post<{
     Params: { contractId: string };
-    Body: { deliveredQuantity: number; gradeIndex: number; sourcePublicKey: string };
+    Body: {
+      deliveredQuantity?: number;
+      gradeIndex?: number;
+      lotId?: string;
+      crop?: string;
+      sourcePublicKey: string;
+    };
   }>("/commitments/:contractId/tx/confirm-delivery", async (req, reply) => {
     const { contractId } = req.params;
     requireValidContractId(contractId);
-    const { deliveredQuantity, gradeIndex } = req.body;
-    if (!Number.isInteger(deliveredQuantity) || deliveredQuantity < 0) {
-      throw new BadRequestError(`deliveredQuantity must be a non-negative integer, got ${deliveredQuantity}`);
+    const body = req.body ?? ({} as typeof req.body);
+    let deliveredQuantity = body.deliveredQuantity;
+    let gradeIndex = body.gradeIndex;
+
+    if (body.lotId !== undefined && body.lotId !== null) {
+      if (typeof body.lotId !== "string" || body.lotId.trim() === "") {
+        throw new BadRequestError("lotId must be a non-empty string");
+      }
+      const lot = await getLot(body.lotId.trim());
+      if (!lot) throw new NotFoundError(`lot ${body.lotId} was not found`);
+      if (lot.boundContractId && lot.boundContractId !== contractId) {
+        throw new HttpError(
+          409,
+          `lot ${lot.id} is already bound to commitment ${lot.boundContractId}; one lot cannot be pledged twice`,
+        );
+      }
+      if (lot.contractId && lot.contractId !== contractId) {
+        throw new HttpError(409, `lot ${lot.id} belongs to commitment ${lot.contractId}, not ${contractId}`);
+      }
+      if (deliveredQuantity === undefined) deliveredQuantity = lot.weightKg;
+      if (gradeIndex === undefined) gradeIndex = lot.gradeIndex;
+      if (typeof deliveredQuantity !== "number" || !Number.isInteger(deliveredQuantity) || deliveredQuantity < 0) {
+        throw new BadRequestError(`deliveredQuantity must be a non-negative integer, got ${deliveredQuantity}`);
+      }
+      if (typeof gradeIndex !== "number" || !Number.isInteger(gradeIndex) || gradeIndex < 0) {
+        throw new BadRequestError(`gradeIndex must be a non-negative integer, got ${gradeIndex}`);
+      }
+      if (Math.abs(lot.weightKg - deliveredQuantity) > 0.001) {
+        throw new HttpError(
+          409,
+          `deliveredQuantity ${deliveredQuantity} does not match lot ${lot.id} weight ${lot.weightKg} kg`,
+        );
+      }
+      if (lot.gradeIndex !== gradeIndex) {
+        throw new HttpError(409, `gradeIndex ${gradeIndex} does not match lot ${lot.id} grade ${lot.gradeIndex}`);
+      }
+    } else {
+      if (typeof deliveredQuantity !== "number" || !Number.isInteger(deliveredQuantity) || deliveredQuantity < 0) {
+        throw new BadRequestError(`deliveredQuantity must be a non-negative integer, got ${deliveredQuantity}`);
+      }
+      if (typeof gradeIndex !== "number" || !Number.isInteger(gradeIndex) || gradeIndex < 0) {
+        throw new BadRequestError(`gradeIndex must be a non-negative integer, got ${gradeIndex}`);
+      }
     }
-    if (!Number.isInteger(gradeIndex) || gradeIndex < 0) {
-      throw new BadRequestError(`gradeIndex must be a non-negative integer, got ${gradeIndex}`);
-    }
-    requireValidPublicKey(req.body.sourcePublicKey, "sourcePublicKey");
+    requireValidPublicKey(body.sourcePublicKey, "sourcePublicKey");
 
     const unsignedXdr = await buildInvokeTransaction({
       contractId,
       method: "confirm_delivery",
-      sourcePublicKey: req.body.sourcePublicKey,
-      args: [nativeToScVal(deliveredQuantity, { type: "u32" }), nativeToScVal(gradeIndex, { type: "u32" })],
+      sourcePublicKey: body.sourcePublicKey,
+      args: [
+        nativeToScVal(deliveredQuantity, { type: "u32" }),
+        nativeToScVal(gradeIndex, { type: "u32" }),
+      ],
     });
+    if (body.lotId !== undefined && body.lotId !== null) {
+      await bindLotForDelivery(String(body.lotId).trim(), contractId, {
+        crop: body.crop,
+        gradeIndex,
+        weightKg: deliveredQuantity,
+      });
+    }
     return { xdr: unsignedXdr };
   });
 
@@ -966,7 +1301,7 @@ export async function buildServer() {
   // enforces it.
   app.post<{
     Params: { contractId: string };
-    Body: { members: { phoneNumber: string; shareBps: number }[]; sourcePublicKey: string };
+    Body: { members: { phoneNumber: string; shareBps: number; payoutAddress?: string | null }[]; sourcePublicKey: string };
   }>("/commitments/:contractId/tx/set-allocation", async (req, reply) => {
     const { contractId } = req.params;
     requireValidContractId(contractId);
@@ -985,6 +1320,9 @@ export async function buildServer() {
       }
       if (!Number.isInteger(m.shareBps) || m.shareBps < 0 || m.shareBps > 10_000) {
         throw new BadRequestError(`shareBps must be an integer between 0 and 10000, got ${m.shareBps}`);
+      }
+      if (typeof m.payoutAddress === "string" && m.payoutAddress.trim().length > 0) {
+        requireValidPublicKey(m.payoutAddress.trim(), "payoutAddress");
       }
       totalBps += m.shareBps;
     }
@@ -1014,13 +1352,126 @@ export async function buildServer() {
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId/allocation", async (req) => {
     requireValidContractId(req.params.contractId);
     const members = await getAllocation(req.params.contractId);
+    let offChainByHash = new Map<string, string | null>();
+    try {
+      const rows = await getAllocationMembers(req.params.contractId);
+      offChainByHash = new Map(rows.map((r) => [r.member_hash, r.payout_address ?? null]));
+    } catch {
+      // Keep read resilient when off-chain table hasn't been populated in unit tests.
+    }
     return {
       // scValToNative decodes BytesN as a Uint8Array, not a Buffer --
       // Uint8Array.toString("hex") silently ignores the argument and
       // produces a comma-joined decimal list instead of a hex string,
       // which is exactly wrong and doesn't throw. Buffer.from(...) first
       // guarantees the real hex encoding regardless of which one it is.
-      members: members.map((m) => ({ memberHash: Buffer.from(m.member_hash).toString("hex"), shareBps: m.share_bps })),
+      members: members.map((m) => {
+        const memberHash = Buffer.from(m.member_hash).toString("hex");
+        const payoutAddress = offChainByHash.get(memberHash) ?? null;
+        return {
+          memberHash,
+          shareBps: m.share_bps,
+          payoutAddress,
+          hasPayoutRoute: payoutAddress !== null && payoutAddress.length > 0,
+        };
+      }),
+    };
+  });
+
+  app.get<{ Params: { contractId: string } }>("/commitments/:contractId/rung-settings", async (req) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    const settings = await getRungSettings(contractId);
+    const offChain = await getAllocationMembers(contractId).catch(() => []);
+    const totalMembers = offChain.length;
+    const membersWithRoutes = offChain.filter((m) => Boolean(m.payout_address)).length;
+    const membersMissingRoutes = totalMembers - membersWithRoutes;
+    return {
+      contractId,
+      transparencyRung: settings.transparency_rung,
+      coopMarginBps: settings.coop_margin_bps,
+      rung2CoopConsented: settings.rung2_coop_consented,
+      rung2BuyerConsented: settings.rung2_buyer_consented,
+      rung2CoopSignedAt: settings.rung2_coop_signed_at,
+      rung2BuyerSignedAt: settings.rung2_buyer_signed_at,
+      rung2Active: settings.transparency_rung === 2 && settings.rung2_coop_consented && settings.rung2_buyer_consented,
+      totalMembers,
+      membersWithRoutes,
+      membersMissingRoutes,
+    };
+  });
+
+  app.post<{
+    Params: { contractId: string };
+    Body: { transparencyRung?: number; coopMarginBps?: number };
+  }>("/commitments/:contractId/rung-settings", async (req) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    const rung = req.body.transparencyRung;
+    const marginBps = req.body.coopMarginBps ?? 0;
+    if (rung !== 1 && rung !== 2 && rung !== 3) {
+      throw new BadRequestError(`transparencyRung must be 1, 2, or 3, got ${rung}`);
+    }
+    if (!Number.isInteger(marginBps) || marginBps < 0 || marginBps > 10_000) {
+      throw new BadRequestError(`coopMarginBps must be an integer between 0 and 10000, got ${marginBps}`);
+    }
+    const row = await upsertRungSettings({
+      contractId,
+      transparencyRung: rung as TransparencyRung,
+      coopMarginBps: marginBps,
+    });
+    return {
+      contractId,
+      transparencyRung: row.transparency_rung,
+      coopMarginBps: row.coop_margin_bps,
+      rung2CoopConsented: row.rung2_coop_consented,
+      rung2BuyerConsented: row.rung2_buyer_consented,
+      rung2Active: row.transparency_rung === 2 && row.rung2_coop_consented && row.rung2_buyer_consented,
+    };
+  });
+
+  app.post<{
+    Params: { contractId: string };
+    Body: { signerPublicKey?: string; role?: string };
+  }>("/commitments/:contractId/rung2/consent", async (req) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    requireValidPublicKey(req.body.signerPublicKey ?? "", "signerPublicKey");
+    const role = req.body.role;
+    if (role !== "cooperative" && role !== "buyer") {
+      throw new BadRequestError(`role must be 'cooperative' or 'buyer', got ${role}`);
+    }
+
+    const commitment = await getCommitment(contractId);
+    const expectedAddress = role === "cooperative" ? commitment.cooperative : commitment.buyer;
+    if (req.body.signerPublicKey !== expectedAddress) {
+      throw new ForbiddenError(`signerPublicKey must match the commitment's ${role} address`);
+    }
+
+    const offChain = await getAllocationMembers(contractId);
+    if (offChain.length === 0) {
+      throw new BadRequestError("Cannot enable Rung 2 direct payouts: no member allocation ledger is recorded yet.");
+    }
+    const missingCount = offChain.filter((m) => !m.payout_address).length;
+    if (missingCount > 0) {
+      throw new BadRequestError(
+        `Cannot enable Rung 2 direct payouts: ${missingCount} member(s) lack a payout route.`,
+      );
+    }
+
+    const row = await recordRung2Consent({ contractId, role });
+    return {
+      contractId,
+      transparencyRung: row.transparency_rung,
+      coopMarginBps: row.coop_margin_bps,
+      rung2CoopConsented: row.rung2_coop_consented,
+      rung2BuyerConsented: row.rung2_buyer_consented,
+      rung2CoopSignedAt: row.rung2_coop_signed_at,
+      rung2BuyerSignedAt: row.rung2_buyer_signed_at,
+      rung2Active: row.transparency_rung === 2 && row.rung2_coop_consented && row.rung2_buyer_consented,
+      totalMembers: offChain.length,
+      membersWithRoutes: offChain.length,
+      membersMissingRoutes: 0,
     };
   });
 
@@ -1152,6 +1603,7 @@ export async function buildServer() {
       requireValidContractId(contractId);
       requireValidPublicKey(req.body.proposerPublicKey, "proposerPublicKey");
       requireValidPublicKey(req.body.newBuyer, "newBuyer");
+      await requireKybVerified(kyb, req.body.newBuyer, "newBuyer");
 
       const existing = await findActiveProposal(contractId, "reassign_buyer");
       if (existing) {
@@ -1240,7 +1692,13 @@ export async function buildServer() {
 
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId/tx/resolve-dispute/propose", async (req) => {
     requireValidContractId(req.params.contractId);
-    const proposal = await findActiveProposal(req.params.contractId, "resolve_dispute");
+    // Also answers with a `resolve_dispute_split` proposal (staged by
+    // accepting a split offer in mediation, issue #582), so each app's
+    // existing dispute section can sign and finalize either kind; the
+    // proposal's `method` says which it is.
+    const proposal =
+      (await findActiveProposal(req.params.contractId, "resolve_dispute")) ??
+      (await findActiveProposal(req.params.contractId, "resolve_dispute_split"));
     return { proposal: proposal ? serializeProposal(proposal) : null };
   });
 
@@ -1302,6 +1760,47 @@ export async function buildServer() {
     }
     return serializeProposal(result.row);
   });
+
+  // A `ready` proposal's stored final XDR was built when the last signer
+  // posted, not when the proposer gets around to finalizing. Its time bound
+  // (300 s) and the proposer's sequence number can both be stale by then,
+  // which turned "Finalize" into a button that failed for the remaining
+  // proposal TTL while every signed entry was still valid. Rebuild from the
+  // stored pieces here, at click time, with a fresh account + time bound;
+  // the signed auth entries and simulation footprint are reused unchanged.
+  // Only the proposer can sign the result, and the XDR was already public
+  // via the GET proposal route, so this adds no new capability.
+  app.post<{ Params: { contractId: string; proposalId: string } }>(
+    "/commitments/:contractId/tx/propose/:proposalId/refresh-ready",
+    async (req) => {
+      const { contractId, proposalId } = req.params;
+      requireValidContractId(contractId);
+      requireValidUuid(proposalId, "proposalId");
+
+      const proposal = await getProposalById(proposalId);
+      if (!proposal || proposal.contract_id !== contractId) {
+        throw new BadRequestError(`no proposal ${proposalId} for contract ${contractId}`);
+      }
+      if (new Date(proposal.expires_at).getTime() <= Date.now()) {
+        throw new BadRequestError(`proposal ${proposalId} has expired -- propose a fresh one`);
+      }
+      if (proposal.status !== "ready") {
+        throw new BadRequestError(`proposal ${proposalId} is ${proposal.status}, not ready to finalize`);
+      }
+
+      const xdr = await finalizeMultiPartyProposal({
+        sourcePublicKey: proposal.proposer_address,
+        funcXdr: proposal.func_xdr,
+        sorobanDataXdr: proposal.soroban_data_xdr,
+        entries: proposal.auth_entries.map((e) => ({
+          address: e.address,
+          entryXdr: e.entryXdr,
+          signedEntryXdr: e.signedEntryXdr,
+        })),
+      });
+      return { xdr };
+    },
+  );
 
   // Every write flows through here: the frontend builds via one of the
   // /tx routes above, has the right party's wallet sign, and submits the
@@ -1367,6 +1866,27 @@ export async function buildServer() {
    * twice (or from two tabs) at once. Terminal rows are answered from
    * Postgres without touching the chain again.
    */
+  // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
+  await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+
+  // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
+  const objectStore = options.objectStore ?? createObjectStore();
+  await app.register(evidenceRoutes, { objectStore });
+  // Warehouse lot intake and lookup: src/lotRoutes.ts (#533, #534, #536).
+  await app.register(lotRoutes, { objectStore });
+  // Arbiter console (issue #580): docs/arbiter-console.md.
+  await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
+  // Appeals process for reputation strikes (issue #570): src/appealsRoutes.ts.
+  await app.register(appealsRoutes);
+  // Public reputation profiles (#569) and their verifiable-credential export (#571): src/profileRoutes.ts.
+  await app.register(profileRoutes);
+
+  // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
+  await app.register(monitoringRoutes, {});
+  // The background job queue's operator view (issue #588): src/jobs/routes.ts.
+  await app.register(jobRoutes);
+
+
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);
     const hash = req.params.hash.toLowerCase();
@@ -1408,12 +1928,119 @@ export async function buildServer() {
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId", async (req) => {
     requireValidContractId(req.params.contractId);
     const commitment = await getCommitment(req.params.contractId);
-    await upsertCommitment(req.params.contractId, commitment)
-      .then(({ previousStatus }) => applyReputationConsequences(req.params.contractId, previousStatus, commitment))
-      .catch((err: unknown) => {
-        req.log.warn({ err }, "failed to refresh commitments cache");
-      });
+    await observeCommitment(req.log, req.params.contractId, commitment, notifications).catch((err: unknown) => {
+      req.log.warn({ err }, "failed to refresh commitments cache");
+    });
     return serializeCommitment(commitment);
+  });
+
+  // ---- Available actions (issue #607, src/availableActions.ts) ----
+  app.get<{ Params: { contractId: string }; Querystring: { party?: string } }>(
+    "/commitments/:contractId/available-actions",
+    async (req) => {
+      requireValidContractId(req.params.contractId);
+      const party = req.query.party ?? "";
+      requireValidPublicKey(party, "party");
+      return resolveAvailableActions(req.params.contractId, party, {
+        getCommitment,
+        getRaw: getAvailableActionsRaw,
+      });
+    },
+  );
+
+  // ---- Per-party calendar feed (issue #608, src/calendar.ts) ----
+  // The feed lists on-chain deadlines only, which are public chain data;
+  // the token keeps the URL unguessable and revocable, it is not a login.
+  app.post<{ Body: { party?: string } }>("/calendar-feeds", async (req, reply) => {
+    const party = req.body?.party ?? "";
+    requireValidPublicKey(party, "party");
+    try {
+      const token = await createFeed(party);
+      const base = (process.env.PUBLIC_API_URL ?? "").replace(/\/$/, "");
+      return reply.code(201).send({ token, url: `${base}/v1/calendar/${token}.ics` });
+    } catch (err) {
+      if (err instanceof FeedLimitError) throw new BadRequestError(err.message);
+      throw err;
+    }
+  });
+
+  app.delete<{ Params: { token: string } }>("/calendar-feeds/:token", async (req, reply) => {
+    if (!(await revokeFeed(req.params.token))) throw new NotFoundError("calendar feed not found");
+    return reply.code(204).send();
+  });
+
+  app.get<{ Params: { token: string } }>("/calendar/:token", async (req, reply) => {
+    const token = req.params.token.replace(/\.ics$/, "");
+    const feed = await findActiveFeed(token);
+    if (!feed) throw new NotFoundError("calendar feed not found");
+    const rows = await pool.query<{ contract_id: string }>(
+      `SELECT contract_id FROM commitments
+        WHERE (buyer_address = $1 OR cooperative_address = $1 OR warehouse_address = $1)
+          AND status NOT IN ('Settled', 'Cancelled', 'Defaulted', 'Forfeited')
+        ORDER BY created_at DESC LIMIT 50`,
+      [feed.party],
+    );
+    const wanted = [];
+    for (const row of rows.rows) {
+      try {
+        const c = await getCommitment(row.contract_id);
+        wanted.push(...deadlineEvents(row.contract_id, c));
+      } catch (err) {
+        req.log.warn({ err, contractId: row.contract_id }, "calendar feed: skipping unreadable commitment");
+      }
+    }
+    const events = await syncFeedEvents(feed.id, wanted);
+    reply
+      .header("Content-Type", "text/calendar; charset=utf-8")
+      .header("Cache-Control", "private, max-age=300")
+      .header("Referrer-Policy", "no-referrer");
+    return reply.send(buildIcs("HarvestLock deadlines", events));
+  });
+
+  // ---- Wizard drafts (issue #605). The draft id is the capability. ----
+  app.post<{ Body: { owner?: string; data?: unknown } }>("/drafts", async (req, reply) => {
+    const owner = req.body?.owner ?? "";
+    requireValidPublicKey(owner, "owner");
+    try {
+      const id = await createDraft(owner, sanitizeDraft(req.body?.data));
+      return reply.code(201).send({ id });
+    } catch (err) {
+      if (err instanceof DraftValidationError) throw new BadRequestError(err.message);
+      throw err;
+    }
+  });
+
+  app.get<{ Params: { id: string } }>("/drafts/:id", async (req) => {
+    requireValidUuid(req.params.id, "id");
+    const draft = await getDraft(req.params.id);
+    if (!draft) throw new NotFoundError("draft not found");
+    return draft;
+  });
+
+  app.put<{ Params: { id: string }; Body: { data?: unknown } }>("/drafts/:id", async (req, reply) => {
+    requireValidUuid(req.params.id, "id");
+    try {
+      if (!(await updateDraft(req.params.id, sanitizeDraft(req.body?.data)))) throw new NotFoundError("draft not found");
+    } catch (err) {
+      if (err instanceof DraftValidationError) throw new BadRequestError(err.message);
+      throw err;
+    }
+    return reply.code(204).send();
+  });
+
+  app.delete<{ Params: { id: string } }>("/drafts/:id", async (req, reply) => {
+    requireValidUuid(req.params.id, "id");
+    if (!(await deleteDraft(req.params.id))) throw new NotFoundError("draft not found");
+    return reply.code(204).send();
+  });
+
+  // Per-event SMS delivery counts for one commitment (issue #7). Counts
+  // only: never a recipient, phone number, or member hash. Reads the
+  // local record, not the chain, so it reflects what this API has
+  // observed so far (see src/notifications.ts on observation-triggering).
+  app.get<{ Params: { contractId: string } }>("/commitments/:contractId/notifications", async (req) => {
+    requireValidContractId(req.params.contractId);
+    return { events: await getNotificationSummary(req.params.contractId) };
   });
 
   app.get<{ Querystring: { limit?: string; offset?: string } }>("/commitments", async (req, reply) => {
@@ -1442,6 +2069,165 @@ export async function buildServer() {
   // they're barred, and why). Returns a "clean" default rather than 404
   // when no row exists yet, so a frontend doesn't need a special case for
   // "never struck" vs. "explicitly not barred."
+  // ---- Buyer KYB via anchor verification (issue #11, src/kyb.ts) ----
+  //
+  // What a frontend needs to render the onboarding step: whether
+  // verification is currently required, and which anchors can do it.
+  app.get("/kyb/config", async () => ({
+    enforcement: kyb.enforcement,
+    trustedAnchors: kyb.trustedAnchors,
+    validityDays: kyb.validityDays,
+  }));
+
+  // Both anchor-calling routes are rate limited: each one makes outbound
+  // requests to a third party on the caller's behalf.
+  const kybRateLimit = { max: 20, timeWindow: 60_000 };
+
+  app.post<{ Body: { account?: string; anchorDomain?: string } }>(
+    "/kyb/challenge",
+    { config: { rateLimit: kybRateLimit } },
+    async (req) => createKybChallenge(kyb, req.body, kybDeps),
+  );
+
+  app.post<{ Body: { account?: string; anchorDomain?: string; transaction?: string } }>(
+    "/kyb/verify",
+    { config: { rateLimit: kybRateLimit } },
+    async (req) => verifyBuyerWithAnchor(kyb, req.body, kybDeps),
+  );
+
+  app.get<{ Params: { address: string } }>("/kyb/buyers/:address", async (req) => {
+    requireValidPublicKey(req.params.address, "address");
+    return getBuyerVerification(kyb, req.params.address);
+  });
+
+  app.get<{ Params: { address: string } }>("/kyb/buyers/:address/notifications", async (req) => {
+    requireValidPublicKey(req.params.address, "address");
+    return getBuyerKybNotifications(req.params.address);
+  });
+
+  app.post<{ Params: { anchorDomain: string }; Body: Record<string, unknown> }>(
+    "/kyb/webhook/:anchorDomain",
+    async (req) => handleSep12Webhook(kyb, req.params.anchorDomain, req.body ?? {}),
+  );
+
+  app.post("/kyb/recheck", async () => checkVerifiedBuyersKybStatus(kyb, kybDeps));
+
+  // ---- Withholding tax report for buyers (#618) ----
+  app.post<{ Body: RecordWithholdingInput }>("/reports/withholding-tax/payments", async (req, reply) => {
+    const entry = await recordWithholdingPayment(req.body);
+    return reply.code(201).send(entry);
+  });
+
+  app.get<{
+    Params: { buyerAddress: string };
+    Querystring: { from?: string; to?: string; format?: string };
+  }>("/reports/withholding-tax/:buyerAddress", async (req, reply) => {
+    const report = await generateWithholdingReport({
+      buyerAddress: req.params.buyerAddress,
+      from: req.query.from ?? null,
+      to: req.query.to ?? null,
+    });
+    if (req.query.format === "csv") {
+      return reply
+        .header("Content-Type", "text/csv; charset=utf-8")
+        .header("Content-Disposition", 'attachment; filename="withholding-tax-report.csv"')
+        .send(formatWithholdingReportCsv(report));
+    }
+    return report;
+  });
+
+  // ---- Warehouse capacity calendar and booking (#619) ----
+  app.put<{
+    Params: { warehouseId: string };
+    Body: { day: string; capacityKg: number };
+  }>("/warehouses/:warehouseId/capacity", async (req) => {
+    return setWarehouseCapacity({
+      warehouseId: req.params.warehouseId,
+      day: req.body.day,
+      capacityKg: req.body.capacityKg,
+    });
+  });
+
+  app.post<{
+    Params: { warehouseId: string };
+    Body: { day: string; slotTime: string; cooperativeAddress: string; contractId: string; quantityKg: number };
+  }>("/warehouses/:warehouseId/bookings", async (req, reply) => {
+    const result = await bookDeliverySlot({
+      warehouseId: req.params.warehouseId,
+      ...req.body,
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{
+    Params: { warehouseId: string };
+    Querystring: { from: string; to: string };
+  }>("/warehouses/:warehouseId/calendar", async (req) => {
+    return getWarehouseCalendar({
+      warehouseId: req.params.warehouseId,
+      from: req.query.from,
+      to: req.query.to,
+    });
+  });
+
+  // ---- Buyer-defined concentration limits (#555) ----
+  app.post<{
+    Body: { scopeType: string; scopeValue: string; limitAmount: string | number; mode?: string };
+  }>("/exposure-limits", async (req, reply) => {
+    const limit = await createExposureLimit(req.body);
+    return reply.code(201).send(limit);
+  });
+
+  app.get("/exposure-limits", async () => listExposureLimits());
+
+  app.delete<{ Params: { id: string } }>("/exposure-limits/:id", async (req, reply) => {
+    await deleteExposureLimit(req.params.id);
+    return reply.code(204).send();
+  });
+
+  app.post<{
+    Body: { cooperativeAddress: string; region?: string; crop?: string; amount: string | number };
+  }>("/exposure-limits/check", async (req) => {
+    const breaches = await checkExposure(req.body);
+    return { breaches, blocked: breaches.some((b) => b.mode === "block") };
+  });
+
+  app.post<{
+    Body: { cooperativeAddress: string; region?: string; crop?: string; amount: string | number };
+  }>("/exposure-limits/record", async (req, reply) => {
+    const recorded = await recordExposureCommitment(req.body);
+    return reply.code(201).send(recorded);
+  });
+
+  // ---- Lot storage quality loss and re-grading (#620) ----
+  app.post<{
+    Params: { lotId: string };
+    Body: {
+      contractId: string;
+      previousGrade: string;
+      newGrade: string;
+      reason: string;
+      evidenceUrl: string;
+      assessedBy: string;
+      buyerAddress: string;
+      cooperativeAddress: string;
+    };
+  }>("/lots/:lotId/regrade", async (req, reply) => {
+    const result = await regradeLot({
+      lotId: req.params.lotId,
+      ...req.body,
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{ Params: { lotId: string } }>("/lots/:lotId/regrades", async (req) => {
+    return getLotRegradeHistory(req.params.lotId);
+  });
+
+  app.get<{ Params: { address: string } }>("/parties/:address/regrade-notifications", async (req) => {
+    return getRegradeNotifications(req.params.address);
+  });
+
   app.get<{ Params: { address: string } }>("/parties/:address/standing", async (req) => {
     requireValidPublicKey(req.params.address, "address");
     const standing = await getStanding(req.params.address);
@@ -1455,6 +2241,86 @@ export async function buildServer() {
       }
     );
   });
+
+  // ---- Bulk CSV import of cooperative members (#564) ----
+  app.post<{
+    Params: { contractId: string };
+    Body: { csv: string; sourcePublicKey: string };
+  }>("/commitments/:contractId/members/import", async (req, reply) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    if (typeof req.body.csv !== "string" || req.body.csv.trim().length === 0) {
+      throw new BadRequestError("csv must be a non-empty string");
+    }
+    requireValidPublicKey(req.body.sourcePublicKey, "sourcePublicKey");
+
+    const result = parseCsvImport(req.body.csv);
+
+    if (result.valid.length === 0) {
+      return reply.code(400).send({
+        imported: 0,
+        errors: result.errors,
+        totalRows: result.totalRows,
+      });
+    }
+
+    let totalBps = 0;
+    for (const m of result.valid) {
+      totalBps += m.shareBps;
+    }
+    if (totalBps > 10_000) {
+      throw new BadRequestError(`valid members' shareBps sum to ${totalBps}, over the 10000 bps ceiling`);
+    }
+
+    const staged = stageAllocationMembers(result.valid);
+    const unsignedXdr = await buildInvokeTransaction({
+      contractId,
+      method: "set_allocation",
+      sourcePublicKey: req.body.sourcePublicKey,
+      args: [
+        xdr.ScVal.scvVec(staged.map((m) => allocationMemberToScVal(Buffer.from(m.memberHash, "hex"), m.shareBps))),
+      ],
+    });
+
+    return reply.code(200).send({
+      xdr: unsignedXdr,
+      members: staged,
+      imported: result.valid.length,
+      errors: result.errors,
+      totalRows: result.totalRows,
+    });
+  });
+
+  // ---- Season statements for cooperatives and members (#566) ----
+  app.get<{
+    Params: { cooperativeAddress: string };
+    Querystring: { seasonStart: string; seasonEnd: string; format?: string };
+  }>("/cooperatives/:cooperativeAddress/statements", async (req, reply) => {
+    requireValidPublicKey(req.params.cooperativeAddress, "cooperativeAddress");
+    const { seasonStart, seasonEnd } = req.query;
+    if (!seasonStart || !seasonEnd) {
+      throw new BadRequestError("seasonStart and seasonEnd query parameters are required");
+    }
+
+    const statement = await generateSeasonStatement({
+      cooperativeAddress: req.params.cooperativeAddress,
+      seasonStart,
+      seasonEnd,
+    });
+
+    if (req.query.format === "text") {
+      return reply
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .send(formatStatementText(statement));
+    }
+
+    return statement;
+  });
+    },
+    { prefix: "/v1" },
+  );
+
+  registerAdminRoutes(app);
 
   app.addHook("onClose", async () => {
     await pool.end();

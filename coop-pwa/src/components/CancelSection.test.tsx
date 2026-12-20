@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CancelSection } from "./CancelSection";
+import { allActions, noActions } from "../testActions";
 import type { CommitmentDetail } from "../api";
 import * as wallet from "../wallet";
 import { expectNoA11yViolations } from "../a11y";
@@ -74,15 +75,15 @@ afterEach(() => {
 describe("CancelSection", () => {
   it("renders nothing when no wallet is connected", () => {
     const { container } = render(
-      <CancelSection commitment={baseCommitment} contractId="CXXX" walletAddress={null} onCancelled={vi.fn()} />,
+      <CancelSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={null} onCancelled={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("renders nothing once the commitment is Delivered -- past cancel()'s reachable range", () => {
+  it("renders nothing when the API disallows the action once Delivered -- past cancel()'s reachable range", () => {
     const delivered = { ...baseCommitment, status: "Delivered" };
     const { container } = render(
-      <CancelSection commitment={delivered} contractId="CXXX" walletAddress={baseCommitment.cooperative} onCancelled={vi.fn()} />,
+      <CancelSection actions={noActions()} commitment={delivered} contractId="CXXX" walletAddress={baseCommitment.cooperative} onCancelled={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -90,7 +91,7 @@ describe("CancelSection", () => {
   it("renders nothing for a connected wallet that's neither the buyer nor the cooperative", () => {
     fetchMock.mockResolvedValue(jsonResponse({ proposal: null }));
     const { container } = render(
-      <CancelSection
+      <CancelSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress="GSOMEONE_UNRELATEDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
@@ -115,7 +116,7 @@ describe("CancelSection", () => {
 
     const user = userEvent.setup();
     const { container } = render(
-      <CancelSection
+      <CancelSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -150,7 +151,7 @@ describe("CancelSection", () => {
 
     const user = userEvent.setup();
     render(
-      <CancelSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} onCancelled={vi.fn()} />,
+      <CancelSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} onCancelled={vi.fn()} />,
     );
 
     const approveButton = await screen.findByRole("button", { name: "Approve cancellation" });
@@ -173,6 +174,7 @@ describe("CancelSection", () => {
       ready_xdr: "READY_XDR",
     };
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: readyProposal })); // initial poll
+    fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "FRESH_READY_XDR" })); // refresh-ready
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "abc" })); // submitTx
 
     vi.mocked(wallet.signTransactionXdr).mockResolvedValueOnce("SIGNED_READY_XDR");
@@ -180,7 +182,7 @@ describe("CancelSection", () => {
 
     const user = userEvent.setup();
     const { container } = render(
-      <CancelSection
+      <CancelSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -192,7 +194,7 @@ describe("CancelSection", () => {
     await user.click(finalizeButton);
 
     await waitFor(() => expect(onCancelled).toHaveBeenCalled());
-    expect(wallet.signTransactionXdr).toHaveBeenCalledWith("READY_XDR", baseCommitment.cooperative);
+    expect(wallet.signTransactionXdr).toHaveBeenCalledWith("FRESH_READY_XDR", baseCommitment.cooperative);
     const submitCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/transactions/submit"));
     expect(submitCall).toBeDefined();
     expect(String(submitCall?.[1]?.body)).toContain("prop-1"); // completeProposalId included
@@ -216,7 +218,7 @@ describe("CancelSection", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: pendingProposal })); // initial load
 
     render(
-      <CancelSection
+      <CancelSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -260,7 +262,7 @@ describe("CancelSection", () => {
 
     const user = userEvent.setup();
     render(
-      <CancelSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} onCancelled={vi.fn()} />,
+      <CancelSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} onCancelled={vi.fn()} />,
     );
 
     const approveButton = await screen.findByRole("button", { name: "Approve cancellation" });

@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MultisigProposal, CommitmentDetail as CommitmentDetailType } from "../api";
-import { getReassignBuyerProposal, proposeReassignBuyer, signMultisigProposal, submitTx } from "../api";
+import { getReassignBuyerProposal, proposeReassignBuyer, refreshReadyProposalXdr, signMultisigProposal, submitTx } from "../api";
 import { useI18n } from "../i18n";
+import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
+import { StandingBadge } from "./StandingBadge";
 
-/** Mirrors lib.rs's reassign_buyer() reachable-state range — same as cancel()'s, Draft through ReadyForDelivery. */
-const REASSIGNABLE_STATUSES = new Set([
-  "Draft",
-  "Locked",
-  "Advance1Released",
-  "CheckpointPassed",
-  "Advance2Released",
-  "ReadyForDelivery",
-]);
+// A Stellar G... public key is exactly 56 base32 characters -- cheap
+// enough to check client-side before firing off a standing lookup on
+// every keystroke of a still-incomplete address (issue #572).
+function looksLikeStellarAddress(value: string): boolean {
+  return /^G[A-Z2-7]{55}$/.test(value.trim());
+}
 
 /**
  * The staged multi-party `reassign_buyer` UX (api/HANDOFF.md) — same
@@ -38,11 +37,13 @@ const REASSIGNABLE_STATUSES = new Set([
  */
 export function ReassignBuyerSection({
   commitment,
+  actions,
   contractId,
   walletAddress,
   onReassigned,
 }: {
   commitment: CommitmentDetailType;
+  actions: AvailableActions | null;
   contractId: string;
   walletAddress: string | null;
   onReassigned: () => void;
@@ -54,7 +55,7 @@ export function ReassignBuyerSection({
   const [error, setError] = useState<string | null>(null);
   const [justApproved, setJustApproved] = useState(false);
 
-  const reassignable = REASSIGNABLE_STATUSES.has(commitment.status);
+  const reassignable = actions?.reassign_buyer.allowed ?? false;
 
   const refresh = useCallback(() => {
     if (!reassignable) {
@@ -115,7 +116,8 @@ export function ReassignBuyerSection({
     if (!proposal?.ready_xdr) return;
     setBusy(true);
     setError(null);
-    signTransactionXdr(proposal.ready_xdr, walletAddress!)
+    refreshReadyProposalXdr(contractId, proposal.id)
+      .then(({ xdr }) => signTransactionXdr(xdr, walletAddress!))
       .then((signedXdr) => submitTx(signedXdr, contractId, proposal.id))
       .then(() => {
         setProposal(null);
@@ -127,7 +129,7 @@ export function ReassignBuyerSection({
 
   return (
     <div className="reassign-section">
-      {error && <div className="error-banner">{error}</div>}
+      {error && <div className="error-banner" role="alert">{error}</div>}
 
       {!proposal && isCurrentBuyer && (
         <form className="reassign-form" onSubmit={handlePropose}>
@@ -139,6 +141,7 @@ export function ReassignBuyerSection({
             placeholder={t("reassign.placeholder")}
             spellCheck={false}
           />
+          {looksLikeStellarAddress(newBuyerInput) && <StandingBadge address={newBuyerInput.trim()} />}
           <button className="action-button secondary" type="submit" disabled={busy || !newBuyerInput.trim()}>
             {busy ? t("reassign.proposing") : t("reassign.propose")}
           </button>
@@ -146,14 +149,14 @@ export function ReassignBuyerSection({
       )}
 
       {proposal?.status === "pending" && proposal.proposer_address === walletAddress && (
-        <p className="cancel-status">
+        <p className="cancel-status" role="status">
           {t("reassign.proposed")}
         </p>
       )}
 
       {proposal?.status === "pending" && isPendingSigner && (
         <>
-          <p className="cancel-status">{t("reassign.otherWants")}</p>
+          <p className="cancel-status" role="status">{t("reassign.otherWants")}</p>
           <button className="action-button secondary" onClick={handleApprove} disabled={busy}>
             {busy ? t("reassign.approving") : t("reassign.approve")}
           </button>
@@ -161,7 +164,7 @@ export function ReassignBuyerSection({
       )}
 
       {proposal?.status === "pending" && justApproved && !isPendingSigner && (
-        <p className="cancel-status">{t("reassign.approvedWaitingOther")}</p>
+        <p className="cancel-status" role="status">{t("reassign.approvedWaitingOther")}</p>
       )}
 
       {proposal?.status === "ready" && proposal.proposer_address === walletAddress && (
@@ -171,7 +174,7 @@ export function ReassignBuyerSection({
       )}
 
       {proposal?.status === "ready" && proposal.proposer_address !== walletAddress && (
-        <p className="cancel-status">{t("reassign.approvedWaitingBuyer")}</p>
+        <p className="cancel-status" role="status">{t("reassign.approvedWaitingBuyer")}</p>
       )}
     </div>
   );

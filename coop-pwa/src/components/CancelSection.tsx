@@ -1,18 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MultisigProposal, CommitmentDetail as CommitmentDetailType } from "../api";
-import { getCancelProposal, proposeCancel, signMultisigProposal, submitTx } from "../api";
+import { getCancelProposal, proposeCancel, refreshReadyProposalXdr, signMultisigProposal, submitTx } from "../api";
 import { useI18n } from "../i18n";
+import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
-
-/** Mirrors lib.rs's cancel() reachable-state range — Draft through ReadyForDelivery, never after Delivered. */
-const CANCELLABLE_STATUSES = new Set([
-  "Draft",
-  "Locked",
-  "Advance1Released",
-  "CheckpointPassed",
-  "Advance2Released",
-  "ReadyForDelivery",
-]);
 
 /**
  * The staged multi-party `cancel` UX (api/HANDOFF.md): either party
@@ -29,11 +20,13 @@ const CANCELLABLE_STATUSES = new Set([
  */
 export function CancelSection({
   commitment,
+  actions,
   contractId,
   walletAddress,
   onCancelled,
 }: {
   commitment: CommitmentDetailType;
+  actions: AvailableActions | null;
   contractId: string;
   walletAddress: string | null;
   onCancelled: () => void;
@@ -43,7 +36,7 @@ export function CancelSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cancellable = CANCELLABLE_STATUSES.has(commitment.status);
+  const cancellable = actions?.cancel.allowed ?? false;
 
   const refresh = useCallback(() => {
     if (!cancellable) {
@@ -98,7 +91,8 @@ export function CancelSection({
     if (!proposal?.ready_xdr) return;
     setBusy(true);
     setError(null);
-    signTransactionXdr(proposal.ready_xdr, walletAddress!)
+    refreshReadyProposalXdr(contractId, proposal.id)
+      .then(({ xdr }) => signTransactionXdr(xdr, walletAddress!))
       .then((signedXdr) => submitTx(signedXdr, contractId, proposal.id))
       .then(() => {
         setProposal(null);
@@ -113,7 +107,7 @@ export function CancelSection({
 
   return (
     <div className="cancel-section">
-      {error && <div className="error-banner">{error}</div>}
+      {error && <div className="error-banner" role="alert">{error}</div>}
 
       {!proposal && (
         <button className="action-button secondary" onClick={handlePropose} disabled={busy}>
@@ -122,12 +116,12 @@ export function CancelSection({
       )}
 
       {proposal?.status === "pending" && iAmProposer && (
-        <p className="cancel-status">{t("cancel.proposed")}</p>
+        <p className="cancel-status" role="status">{t("cancel.proposed")}</p>
       )}
 
       {proposal?.status === "pending" && iMustApprove && (
         <>
-          <p className="cancel-status">{t("cancel.otherWants")}</p>
+          <p className="cancel-status" role="status">{t("cancel.otherWants")}</p>
           <button className="action-button secondary" onClick={handleApprove} disabled={busy}>
             {busy ? t("cancel.approving") : t("cancel.approve")}
           </button>
@@ -141,7 +135,7 @@ export function CancelSection({
       )}
 
       {proposal?.status === "ready" && !iAmProposer && (
-        <p className="cancel-status">{t("cancel.approvedWaiting")}</p>
+        <p className="cancel-status" role="status">{t("cancel.approvedWaiting")}</p>
       )}
     </div>
   );

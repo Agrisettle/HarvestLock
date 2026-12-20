@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { LIVE, SKIP_REASON, buyerKeypair, cooperativeKeypair, warehouseKeypair } from "./helpers/env";
 import { connectInjectedWallet } from "./helpers/freighter";
-import { deployAndInitialize, ensureFunded, getCommitment, submitMethod } from "./helpers/api";
+import { apiRequest, deployAndInitialize, ensureFunded, getCommitment, submitMethod } from "./helpers/api";
 
 /**
  * Issue #200: one real end-to-end smoke test for warehouse-app. Unlike
@@ -40,6 +40,21 @@ test("confirms delivery end to end through the real API and testnet", async ({ p
   await submitMethod(contractId, "ready_for_delivery", cooperative);
   await submitMethod(contractId, "fund_remainder", buyer);
 
+  // #534: delivery confirmation is bound to a recorded intake lot.
+  await apiRequest("/v1/lots", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      idempotencyKey: `e2e-delivery-${contractId}`,
+      crop: "Maize",
+      gradeIndex: 0,
+      moisturePct: 13,
+      batchWeightKg: 950,
+      bagCount: 19,
+      contractId,
+    }),
+  });
+
   await connectInjectedWallet(page, warehouse);
   await page.goto("/");
 
@@ -54,10 +69,10 @@ test("confirms delivery end to end through the real API and testnet", async ({ p
   // confirms the setup state arrived on chain.
   await expect(page.getByRole("heading", { name: "Confirm delivery" })).toBeVisible({ timeout: 120_000 });
 
-  // A genuinely partial delivery (950 of 1000 contracted), so the test
-  // proves the quantity field's value reaches the chain rather than the
-  // form's own default bouncing back.
-  await page.locator("#delivered-quantity").fill("950");
+  // The quantity and grade come read-only from the intake lot (950 of
+  // 1000 contracted, grade 0).
+  await expect(page.locator("#delivered-quantity")).toHaveValue("950", { timeout: 120_000 });
+  await expect(page.locator("#delivered-quantity")).toHaveAttribute("readonly");
   await page.locator("form.confirm-delivery-form button[type=submit]").click();
 
   // UI read-back: the form is replaced by the attestation record.

@@ -1,3 +1,4 @@
+import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
 import { OfflineError } from "./offlineQueue";
 
@@ -166,6 +167,12 @@ export function getCommitment(contractId: string): Promise<CommitmentDetail> {
   return get<CommitmentDetail>(`/commitments/${encodeURIComponent(contractId)}`);
 }
 
+export function getAvailableActions(contractId: string, party: string): Promise<AvailableActionsResponse> {
+  return get<AvailableActionsResponse>(
+    `/commitments/${encodeURIComponent(contractId)}/available-actions?party=${encodeURIComponent(party)}`,
+  );
+}
+
 /** Postgres-cached list — the only way to enumerate commitments, since the chain has no such query. */
 export function listCommitments(
   { limit = 20, offset = 0 }: { limit?: number; offset?: number } = {},
@@ -212,8 +219,48 @@ export function setVoucherElection(
 }
 
 export interface SubmitResult {
-  status: "SUCCESS" | "FAILED";
+  status: "SUCCESS" | "FAILED" | "PENDING";
   hash: string;
+}
+
+/** The follow-up a PENDING submit requires. The API applies the deferred
+ * cache/proposal side effects on the first successful observation, so
+ * polling here is what makes the UI match the chain. */
+export function getTransactionStatus(hash: string): Promise<SubmitResult> {
+  return get<SubmitResult>(`/transactions/${encodeURIComponent(hash)}`);
+}
+
+/**
+ * Polls a PENDING transaction to a terminal state. Bounded so a hash that
+ * never resolves surfaces an actionable message instead of leaving the
+ * action stuck in "Claiming…" forever. Interval/attempts are injectable for
+ * tests; production uses the API's own ~30 s confirmation window as a guide.
+ */
+export async function waitForTransaction(
+  hash: string,
+  {
+    attempts = 20,
+    intervalMs = 1_500,
+    sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  }: { attempts?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<SubmitResult> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const result = await getTransactionStatus(hash);
+    if (result.status !== "PENDING") return result;
+    if (attempt < attempts - 1) await sleep(intervalMs);
+  }
+  throw new Error(`Transaction ${hash} is still pending — check its status again shortly`);
+}
+
+/** Turns a terminal-or-pending submit answer into a single success check for
+ * callers that must not refresh chain state until the write is confirmed. */
+export function assertSubmitted(result: SubmitResult): void {
+  if (result.status === "PENDING") {
+    throw new Error(`Transaction ${result.hash} is still pending — check its status again shortly`);
+  }
+  if (result.status === "FAILED") {
+    throw new Error(`Transaction ${result.hash} failed on chain`);
+  }
 }
 
 /** Submits a signed envelope. `refreshContractId` also refreshes the API's Postgres cache; `completeProposalId` marks a staged cancellation proposal finished; `allocationContractId`/`allocationMembers` persists a staged allocation ledger's phone numbers now that `set_allocation` is confirmed on-chain. */
@@ -237,6 +284,7 @@ export function submitTx(
 export interface StagedAllocationMember {
   phoneNumber: string;
   shareBps: number;
+  payoutAddress?: string | null;
   salt: string;
   memberHash: string;
 }
@@ -245,12 +293,14 @@ export interface StagedAllocationMember {
 export interface AllocationMember {
   memberHash: string;
   shareBps: number;
+  payoutAddress?: string | null;
+  hasPayoutRoute?: boolean;
 }
 
 /** Builds unsigned `set_allocation` XDR and stages (but doesn't yet persist) the phone-number mapping. Cooperative-gated on-chain; callable only pre-`lock`. */
 export function buildSetAllocationTx(
   contractId: string,
-  members: { phoneNumber: string; shareBps: number }[],
+  members: { phoneNumber: string; shareBps: number; payoutAddress?: string | null }[],
   sourcePublicKey: string,
 ): Promise<{ xdr: string; members: StagedAllocationMember[] }> {
   return post<{ xdr: string; members: StagedAllocationMember[] }>(
@@ -285,7 +335,7 @@ export async function getAllocationLedger(contractId: string): Promise<Allocatio
 export interface MultisigProposal {
   id: string;
   contract_id: string;
-  method: "cancel" | "reassign_buyer" | "resolve_dispute";
+  method: "cancel" | "reassign_buyer" | "resolve_dispute" | "resolve_dispute_split";
   proposer_address: string;
   status: "pending" | "ready" | "completed";
   pending_entries: { address: string; entry_xdr: string }[];
@@ -339,5 +389,210 @@ export function signMultisigProposal(
   return post<MultisigProposal>(`/commitments/${encodeURIComponent(contractId)}/tx/propose/${proposalId}/sign`, {
     signerPublicKey,
     signedEntryXdr,
+  });
+}
+
+/**
+ * Rebuilds a ready proposal's final XDR at finalize time. The stored `ready_xdr`
+ * was built when the last signer posted, with a 300 s time bound and a snapshot
+ * of the proposer's sequence number, so by the time the proposer actually
+ * clicks Finalize it can already be expired or have a stale sequence. The
+ * freshly built envelope reuses the signed auth entries and simulation
+ * footprint, so no signature is invalidated.
+ */
+export function refreshReadyProposalXdr(contractId: string, proposalId: string): Promise<{ xdr: string }> {
+  return post<{ xdr: string }>(
+    `/commitments/${encodeURIComponent(contractId)}/tx/propose/${encodeURIComponent(proposalId)}/refresh-ready`,
+    {},
+  );
+}
+
+/** Mirrors GET /commitments/:contractId/oracle-config. `config` is null for a plain deal with no FX conversion. */
+export interface OracleConfig {
+  oracleContract: string;
+  priceAsset: string;
+  maxAgeSecs: string;
+  denominatedAmount: string;
+}
+
+/** Live on-chain read of the commitment's oracle config (PRD §16.3 / §4.2 option (b)). */
+export function getOracleConfig(contractId: string): Promise<{ config: OracleConfig | null }> {
+  return get<{ config: OracleConfig | null }>(`/commitments/${encodeURIComponent(contractId)}/oracle-config`);
+}
+
+/**
+ * A genuinely live Reflector quote, read through the contract on every
+ * call (never cached by the API). Rejects when the quote is stale, missing,
+ * or no oracle is configured; the API answers those as a 409 with the
+ * contract's own error name.
+ */
+export function getOracleRate(contractId: string): Promise<{ price: string; timestamp: string }> {
+  return get<{ price: string; timestamp: string }>(`/commitments/${encodeURIComponent(contractId)}/oracle-rate`);
+}
+
+/** Mirrors api/src/mediationRoutes.ts's serialized entry (issue #582). */
+export interface MediationEntry {
+  id: string;
+  kind: "message" | "offer" | "system";
+  author: string | null;
+  /** Text, or for a system entry its event key: offer_accepted, offer_withdrawn or offer_superseded. */
+  body: string;
+  offerType: "resume" | "split" | null;
+  cooperativeBps: number | null;
+  status: "open" | "accepted" | "withdrawn" | "superseded" | null;
+  acceptedBy: string | null;
+  proposalId: string | null;
+  offerId: string | null;
+  createdAt: string;
+}
+
+export interface MediationThread {
+  disputed: boolean;
+  disputeDeadline: string | null;
+  entries: MediationEntry[];
+}
+
+/** A signed write: see src/mediation.ts for the text that is signed. */
+export interface SignedFields {
+  issuedAt: number;
+  signature: string;
+}
+
+export function getMediationThread(contractId: string): Promise<MediationThread> {
+  return get<MediationThread>(`/commitments/${encodeURIComponent(contractId)}/mediation`);
+}
+
+export function postMediationMessage(contractId: string, authorPublicKey: string, body: string, signed: SignedFields) {
+  return post<MediationEntry>(`/commitments/${encodeURIComponent(contractId)}/mediation/messages`, {
+    authorPublicKey,
+    body,
+    ...signed,
+  });
+}
+
+export function postMediationOffer(
+  contractId: string,
+  authorPublicKey: string,
+  offer: { offerType: "resume" | "split"; cooperativeBps: number | null; body: string },
+  signed: SignedFields,
+) {
+  return post<MediationEntry>(`/commitments/${encodeURIComponent(contractId)}/mediation/offers`, {
+    authorPublicKey,
+    offerType: offer.offerType,
+    ...(offer.offerType === "split" ? { cooperativeBps: offer.cooperativeBps } : {}),
+    body: offer.body,
+    ...signed,
+  });
+}
+
+export function acceptMediationOffer(contractId: string, offerId: string, accepterPublicKey: string, signed: SignedFields) {
+  return post<{ offer: MediationEntry; proposal: unknown }>(
+    `/commitments/${encodeURIComponent(contractId)}/mediation/offers/${encodeURIComponent(offerId)}/accept`,
+    { accepterPublicKey, ...signed },
+  );
+}
+
+export function withdrawMediationOffer(contractId: string, offerId: string, authorPublicKey: string, signed: SignedFields) {
+  return post<MediationEntry>(
+    `/commitments/${encodeURIComponent(contractId)}/mediation/offers/${encodeURIComponent(offerId)}/withdraw`,
+    { authorPublicKey, ...signed },
+  );
+}
+
+/** Mirrors the rows of GET /commitments/:contractId/payouts. */
+export interface PayoutRow {
+  id: string;
+  tranche: "advance1" | "advance2" | "remainder";
+  amount: string;
+  status: "pending" | "paid" | "failed" | "unclaimed" | "reissued" | "returned" | "paid_cash";
+  phone: string | null;
+  needsPhoneCorrection: boolean;
+  escalated: boolean;
+  batchId?: string | null;
+  batchStatus?: "pending_approval" | "approved" | "rejected" | null;
+  txHash?: string | null;
+  updatedAt: string;
+}
+
+/** A cooperative's signature over `HarvestLock:payouts:<contractId>:<timestamp>`. */
+export interface PayoutSession {
+  timestamp: string;
+  signature: string;
+}
+
+async function payoutRequest<T>(path: string, session: PayoutSession, body?: object): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    method: body ? "POST" : "GET",
+    headers: {
+      "x-timestamp": session.timestamp,
+      "x-signature": session.signature,
+      ...(body && { "content-type": "application/json" }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let message = `Request failed (${res.status})`;
+    try {
+      message = (JSON.parse(text) as { message?: string }).message ?? message;
+    } catch {
+      // A proxy error page is not JSON; the status is all there is to show.
+    }
+    throw new ApiError(path, res.status, text, message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function listPayouts(contractId: string, session: PayoutSession): Promise<PayoutRow[]> {
+  return (await payoutRequest<{ payouts: PayoutRow[] }>(`/commitments/${contractId}/payouts`, session)).payouts;
+}
+
+export function payoutAction(
+  payoutId: string,
+  action: "phone" | "resend" | "cash",
+  session: PayoutSession,
+  body: { phoneNumber?: string; reason?: string } = {},
+): Promise<{ ok: true }> {
+  return payoutRequest(`/payouts/${payoutId}/${action}`, session, body);
+}
+
+/** One cooperative signature approves a settlement batch before its payouts are released (#518). */
+export function approvePayoutBatch(
+  contractId: string,
+  batchId: string,
+  session: PayoutSession,
+): Promise<{ ok: true }> {
+  return payoutRequest(
+    `/commitments/${encodeURIComponent(contractId)}/payout-batches/${encodeURIComponent(batchId)}/approve`,
+    session,
+    {},
+  );
+}
+export interface RungSettings {
+  contractId: string;
+  transparencyRung: 1 | 2 | 3;
+  coopMarginBps: number;
+  rung2CoopConsented: boolean;
+  rung2BuyerConsented: boolean;
+  rung2CoopSignedAt?: string | null;
+  rung2BuyerSignedAt?: string | null;
+  rung2Active: boolean;
+  totalMembers: number;
+  membersWithRoutes: number;
+  membersMissingRoutes: number;
+}
+
+export function getRungSettings(contractId: string): Promise<RungSettings> {
+  return get<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung-settings`);
+}
+
+export function consentRung2(
+  contractId: string,
+  signerPublicKey: string,
+  role: "cooperative" | "buyer",
+): Promise<RungSettings> {
+  return post<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung2/consent`, {
+    signerPublicKey,
+    role,
   });
 }

@@ -52,6 +52,29 @@
       ]
     },
     {
+      "name": "Impact statistics",
+      "description": "Public, chain-derived totals for this API's network (issue #577). Method: docs/impact-stats.md.",
+      "item": [
+        {
+          "name": "Get impact statistics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/stats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "stats"
+              ]
+            },
+            "description": "Commitment counts, per-token volume and amounts owed to cooperatives, and median time from delivery to settlement. Recomputed at most once a day."
+          }
+        }
+      ]
+    },
+    {
       "name": "Deploy and initialize",
       "description": "Create a fresh escrow instance and initialize it.",
       "item": [
@@ -1286,6 +1309,42 @@
               }
             }
           }
+        },
+        {
+          "name": "Refresh ready proposal XDR",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/tx/propose/{{proposalId}}/refresh-ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "tx",
+                "propose",
+                "{{proposalId}}",
+                "refresh-ready"
+              ]
+            },
+            "description": "Rebuilds a ready proposal's final unsigned XDR at finalize time (fresh account sequence + 300 s time bound) reusing the stored signed auth entries. Use this instead of a stale `ready_xdr` if finalizing may be delayed. Only meaningful once the proposal is `ready`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -1420,6 +1479,151 @@
               ]
             },
             "description": "Live cross-contract call to the configured oracle, never cached. 409 with contractError if no oracle is configured, the asset isn't quoted, or the quote is too old (404 if the contract itself was never initialized)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "description": "Member SMS delivery (issue #7). Events are recorded and sent as a side effect of live commitment reads; this folder only reads the record.",
+      "item": [
+        {
+          "name": "Get SMS notification summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/notifications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "notifications"
+              ]
+            },
+            "description": "Per-event delivery counts (pending/sending/sent/failed/skipped) for one commitment. Counts only, never a recipient, phone number or member hash. `suppressed: true` marks an event recorded as a backfill and deliberately not sent."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Buyer KYB",
+      "description": "Buyer onboarding via anchor verification (issue #11, src/kyb.ts). Challenge → sign in the buyer's own wallet → verify. Requires KYB_TRUSTED_ANCHORS; gating only applies with KYB_ENFORCEMENT=enforce.",
+      "item": [
+        {
+          "name": "Get KYB config",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kyb/config",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kyb",
+                "config"
+              ]
+            },
+            "description": "Whether verification is enforced, which anchors are trusted, and how long a verification counts."
+          }
+        },
+        {
+          "name": "Build SEP-10 challenge",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kyb/challenge",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kyb",
+                "challenge"
+              ]
+            },
+            "description": "Fetches and validates the anchor's SEP-10 challenge for the buyer. Sign the returned `transaction` in the buyer's wallet (outside Postman), paste it into `signedKybChallengeXdr`, then run Verify.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"account\": \"{{buyer}}\",\n  \"anchorDomain\": \"{{anchorDomain}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  pm.collectionVariables.set('kybChallengeXdr', pm.response.json().transaction);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify buyer with anchor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kyb/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kyb",
+                "verify"
+              ]
+            },
+            "description": "Submits the signed challenge to the anchor, reads the anchor's SEP-12 customer status with the resulting token (never stored), and records the result. `verified` is true only for ACCEPTED.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"account\": \"{{buyer}}\",\n  \"anchorDomain\": \"{{anchorDomain}}\",\n  \"transaction\": \"{{signedKybChallengeXdr}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Get buyer verification",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kyb/buyers/{{buyer}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kyb",
+                "buyers",
+                "{{buyer}}"
+              ]
+            },
+            "description": "`verified`, the verification currently in force (`current`) and the most recent check of any outcome (`latest`)."
           }
         }
       ]
@@ -1788,6 +1992,1250 @@
       "description": "Paste the wallet-signed auth entry here before Sign proposal entry."
     },
     {
+      "name": "Ongoing KYB, Withholding Tax, Warehouse Bookings & Regrades",
+      "item": [
+        {
+          "name": "Get buyer KYB notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kyb/buyers/:address/notifications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kyb",
+                "buyers",
+                ":address",
+                "notifications"
+              ]
+            }
+          }
+        },
+        {
+          "name": "SEP-12 anchor webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kyb/webhook/:anchorDomain",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kyb",
+                "webhook",
+                ":anchorDomain"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Trigger KYB recheck",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kyb/recheck",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kyb",
+                "recheck"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Record withholding tax payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reports/withholding-tax/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "withholding-tax",
+                "payments"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get withholding tax report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reports/withholding-tax/:buyerAddress",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "withholding-tax",
+                ":buyerAddress"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Set warehouse capacity",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/warehouses/:warehouseId/capacity",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouses",
+                ":warehouseId",
+                "capacity"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Book warehouse delivery slot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/warehouses/:warehouseId/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouses",
+                ":warehouseId",
+                "bookings"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get warehouse calendar",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warehouses/:warehouseId/calendar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouses",
+                ":warehouseId",
+                "calendar"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Re-grade lot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lots/:lotId/regrade",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lots",
+                ":lotId",
+                "regrade"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get lot regrade history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lots/:lotId/regrades",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lots",
+                ":lotId",
+                "regrades"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get party regrade notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/parties/:address/regrade-notifications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "parties",
+                ":address",
+                "regrade-notifications"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mediation",
+      "description": "Structured mediation before arbitration (issue #582). Every write is signed with the party's wallet (SEP-53); see docs/mediation.md for the exact text to sign.",
+      "item": [
+        {
+          "name": "Get mediation thread",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "mediation"
+              ]
+            },
+            "description": "The current dispute's messages, offers and system events; empty when not Disputed."
+          }
+        },
+        {
+          "name": "Post a message",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "mediation",
+                "messages"
+              ]
+            },
+            "description": "A signed message from the buyer, cooperative or warehouse operator.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authorPublicKey\": \"{{buyerPublicKey}}\",\n  \"body\": \"\\u2026\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Make a settlement offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation/offers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "mediation",
+                "offers"
+              ]
+            },
+            "description": "offerType resume (resolve_dispute) or split (resolve_dispute_split with cooperativeBps).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authorPublicKey\": \"{{cooperativePublicKey}}\",\n  \"offerType\": \"split\",\n  \"cooperativeBps\": 9200,\n  \"body\": \"Accept grade B at 92%\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Accept an offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation/offers/{{offerId}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "mediation",
+                "offers",
+                "{{offerId}}",
+                "accept"
+              ]
+            },
+            "description": "Stages the offer's multi-party proposal; sign it through the usual propose/sign/finalize flow.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accepterPublicKey\": \"{{buyerPublicKey}}\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Withdraw an offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/mediation/offers/{{offerId}}/withdraw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "mediation",
+                "offers",
+                "{{offerId}}",
+                "withdraw"
+              ]
+            },
+            "description": "Author only, while the offer is open.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"authorPublicKey\": \"{{cooperativePublicKey}}\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Dispute evidence",
+      "description": "Evidence and the shared dispute timeline (issue #579). Reads are signed for ten minutes by a party or the arbiter; every submission is SEP-53-signed over the content's SHA-256. See docs/dispute-evidence.md.",
+      "item": [
+        {
+          "name": "Get dispute timeline",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-address",
+                "value": "{{buyer}}"
+              },
+              {
+                "key": "x-timestamp",
+                "value": "<milliseconds since epoch, 13 digits>"
+              },
+              {
+                "key": "x-signature",
+                "value": "<base64 SEP-53 signature over HarvestLock:dispute-timeline:{{contractId}}:<x-timestamp>>"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/evidence/timeline",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "evidence",
+                "timeline"
+              ]
+            },
+            "description": "Chain events, intake records, the mediation thread and evidence, oldest first."
+          }
+        },
+        {
+          "name": "Submit evidence",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "evidence"
+              ]
+            },
+            "description": "A note, a reading or a file (contentBase64, at most 2 MiB) from a party while Disputed. Add \"supersedes\": \"<your earlier evidence id>\" to correct an entry.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"submitterPublicKey\": \"{{warehouse}}\",\n  \"kind\": \"reading\",\n  \"label\": \"moisture\",\n  \"value\": \"14.2\",\n  \"unit\": \"%\",\n  \"note\": \"Lot 7, probe 3\",\n  \"issuedAt\": 0,\n  \"signature\": \"<base64 SEP-53 signature over the canonical text>\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Download an evidence file",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-address",
+                "value": "{{buyer}}"
+              },
+              {
+                "key": "x-timestamp",
+                "value": "<milliseconds since epoch, 13 digits>"
+              },
+              {
+                "key": "x-signature",
+                "value": "<base64 SEP-53 signature over HarvestLock:dispute-timeline:{{contractId}}:<x-timestamp>>"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/evidence/{{evidenceId}}/file",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "evidence",
+                "{{evidenceId}}",
+                "file"
+              ]
+            },
+            "description": "The file's bytes as an attachment; x-content-sha256 carries its hash."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cooperative invites",
+      "description": "Invite a cooperative to a commitment draft by link or SMS (issues #641-#643 follow-up).",
+      "item": [
+        {
+          "name": "Create invite",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invites",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invites"
+              ]
+            },
+            "description": "Creates an invite for a draft. The token in the response is the link's capability.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"draftId\": \"{{draftId}}\",\n  \"buyerAddress\": \"{{buyer}}\",\n  \"phoneNumber\": \"+2348000000001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.token) pm.collectionVariables.set(\"inviteToken\", body.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get invite",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invites/{{inviteToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invites",
+                "{{inviteToken}}"
+              ]
+            },
+            "description": "Public view of an invite. Never returns the invitee's phone number. 404 if unknown, 410 if expired or used."
+          }
+        },
+        {
+          "name": "Accept invite",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invites/{{inviteToken}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invites",
+                "{{inviteToken}}",
+                "accept"
+              ]
+            },
+            "description": "The invited cooperative accepts and is attached to the draft.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cooperativeAddress\": \"{{cooperative}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Available actions, calendar and drafts (issues #605-#608)",
+      "description": "What a wallet may do now (#607), per-party deadline calendar feeds (#608) and server-side wizard drafts (#605).",
+      "item": [
+        {
+          "name": "Get available actions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/available-actions?party={{buyer}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "available-actions"
+              ],
+              "query": [
+                {
+                  "key": "party",
+                  "value": "{{buyer}}"
+                }
+              ]
+            },
+            "description": "Which actions the given party may take on this commitment right now, each with a plain-language reason when it may not. `source` is `contract` when the contract answered and `api-fallback` when the API's reference rules did."
+          }
+        },
+        {
+          "name": "Create calendar feed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/calendar-feeds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "calendar-feeds"
+              ]
+            },
+            "description": "Creates a revocable, unguessable calendar feed URL token for a party's on-chain deadlines.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"party\": \"{{buyer}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.token) pm.collectionVariables.set(\"calendarToken\", body.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Revoke calendar feed",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/calendar-feeds/{{calendarToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "calendar-feeds",
+                "{{calendarToken}}"
+              ]
+            },
+            "description": "Revokes the feed token; the feed URL stops working."
+          }
+        },
+        {
+          "name": "Get calendar feed (.ics)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/calendar/{{calendarToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "calendar",
+                "{{calendarToken}}"
+              ]
+            },
+            "description": "The iCalendar feed itself. Deadlines are public chain data; the token only keeps the URL unguessable and revocable."
+          }
+        },
+        {
+          "name": "Create draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/drafts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "drafts"
+              ]
+            },
+            "description": "Saves a commitment-wizard draft. The returned id is the capability to read, update or delete it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"owner\": \"{{buyer}}\",\n  \"data\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.id) pm.collectionVariables.set(\"draftId\", body.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get draft",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/drafts/{{draftId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "drafts",
+                "{{draftId}}"
+              ]
+            },
+            "description": "Reads a saved draft by id."
+          }
+        },
+        {
+          "name": "Update draft",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/drafts/{{draftId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "drafts",
+                "{{draftId}}"
+              ]
+            },
+            "description": "Replaces a draft's data.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete draft",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/drafts/{{draftId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "drafts",
+                "{{draftId}}"
+              ]
+            },
+            "description": "Deletes a draft."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Exposure limits",
+      "description": "Buyer-defined concentration limits (#555).",
+      "item": [
+        {
+          "name": "Create or update a limit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits"
+              ]
+            },
+            "description": "Creates or updates a concentration limit for a cooperative, region, or crop.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"cooperative\",\n  \"scopeValue\": \"GXXXX...\",\n  \"limitAmount\": \"1000000000\",\n  \"mode\": \"warn\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List limits",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits"
+              ]
+            },
+            "description": "Lists every configured concentration limit."
+          }
+        },
+        {
+          "name": "Delete a limit",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits",
+                ":id"
+              ]
+            },
+            "description": "Deletes a concentration limit by id."
+          }
+        },
+        {
+          "name": "Check exposure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits/check",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits",
+                "check"
+              ]
+            },
+            "description": "Checks a prospective commitment against configured limits before the buyer signs. Returns breaches and whether any is block-mode.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cooperativeAddress\": \"GXXXX...\",\n  \"region\": \"Kano\",\n  \"crop\": \"cocoa\",\n  \"amount\": \"500000000\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Record exposure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits/record",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits",
+                "record"
+              ]
+            },
+            "description": "Records a commitment amount toward future exposure checks, once its initialize transaction has been submitted.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cooperativeAddress\": \"GXXXX...\",\n  \"region\": \"Kano\",\n  \"crop\": \"cocoa\",\n  \"amount\": \"500000000\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Background jobs",
+      "description": "The job queue's operator view (issue #588, docs/job-queue.md). Needs the operator key.",
+      "item": [
+        {
+          "name": "Job summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-operator-key",
+                "value": "{{operatorKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/jobs/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "jobs",
+                "summary"
+              ]
+            },
+            "description": "Counts per job and status."
+          }
+        },
+        {
+          "name": "List dead jobs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-operator-key",
+                "value": "{{operatorKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/jobs?status=dead&limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "jobs"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "dead"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "description": "status may be queued, running, succeeded or dead (the default); name filters by job."
+          }
+        },
+        {
+          "name": "Retry a dead job",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-operator-key",
+                "value": "{{operatorKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/jobs/{{jobId}}/retry",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "jobs",
+                "{{jobId}}",
+                "retry"
+              ]
+            },
+            "description": "Back to the queue with fresh attempts."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create an intake lot",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/lots",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "lots"
+          ]
+        },
+        "description": "Offline intake sync endpoint (#533); replaying the same idempotencyKey returns the same lot.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"idempotencyKey\": \"intake-example-0001\",\n  \"crop\": \"Maize\",\n  \"gradeIndex\": 0,\n  \"moisturePct\": 13.5,\n  \"bagWeightsKg\": [\n    50,\n    50,\n    50\n  ],\n  \"photos\": []\n}"
+        }
+      }
+    },
+    {
+      "name": "List intake lots",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/lots",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "lots"
+          ]
+        },
+        "description": "Lists recorded lots; filter with ?contractId=&warehouseAddress=&unbound=true&crop=."
+      }
+    },
+    {
+      "name": "Get an intake lot",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/lots/{{lotId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "lots",
+            "{{lotId}}"
+          ]
+        },
+        "description": "Reads one lot by lot ID, used by the QR scan-to-open flow (#536)."
+      }
+    },
+    {
+      "name": "Issue an evidence download URL",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/commitments/{{contractId}}/evidence/{{evidenceId}}/download-url",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "commitments",
+            "{{contractId}}",
+            "evidence",
+            "{{evidenceId}}",
+            "download-url"
+          ]
+        },
+        "description": "Returns a signed URL that expires after five minutes (#535).",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      }
+    },
+    {
+      "name": "Create an invite",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/invites",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "invites"
+          ]
+        },
+        "description": "Create a single-use cooperative invite link.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"draftId\": \"draft-1\",\n  \"buyerAddress\": \"{{buyer}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Read an open invite",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/invites/{{inviteToken}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "invites",
+            "{{inviteToken}}"
+          ]
+        },
+        "description": "Read an invite before accepting it."
+      }
+    },
+    {
+      "name": "Accept an invite",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/invites/{{inviteToken}}/accept",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "invites",
+            "{{inviteToken}}",
+            "accept"
+          ]
+        },
+        "description": "Accept an invite as a cooperative.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cooperativeAddress\": \"{{cooperative}}\"\n}"
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "description": "API root. Use the deployed URL to test a hosted environment."
+    },
+    {
+      "key": "contractId",
+      "value": "",
+      "description": "Set automatically by Deploy escrow instance."
+    },
+    {
+      "key": "buyer",
+      "value": "",
+      "description": "Buyer G... address."
+    },
+    {
+      "key": "cooperative",
+      "value": "",
+      "description": "Cooperative G... address."
+    },
+    {
+      "key": "warehouse",
+      "value": "",
+      "description": "Warehouse operator G... address."
+    },
+    {
+      "key": "newBuyer",
+      "value": "",
+      "description": "Incoming buyer G... address for reassignment."
+    },
+    {
+      "key": "token",
+      "value": "",
+      "description": "Token (USDC) contract C... address."
+    },
+    {
+      "key": "unsignedXdr",
+      "value": "",
+      "description": "Set automatically by every Build ... XDR request. Sign it outside Postman."
+    },
+    {
+      "key": "signedXdr",
+      "value": "",
+      "description": "Paste the signed envelope here before Submit."
+    },
+    {
+      "key": "proposalId",
+      "value": "",
+      "description": "Set automatically by the Propose requests."
+    },
+    {
+      "key": "signedEntryXdr",
+      "value": "",
+      "description": "Paste the wallet-signed auth entry here before Sign proposal entry."
+    },
+    {
       "key": "memberHash",
       "value": "",
       "description": "Set automatically by Build set-allocation XDR (first member)."
@@ -1796,6 +3244,36 @@
       "key": "stagedMembers",
       "value": "",
       "description": "Set automatically by Build set-allocation XDR; paste into Submit's allocationMembers."
+    },
+    {
+      "key": "anchorDomain",
+      "value": "testanchor.stellar.org",
+      "description": "A domain listed in the API's KYB_TRUSTED_ANCHORS."
+    },
+    {
+      "key": "kybChallengeXdr",
+      "value": "",
+      "description": "Set automatically by Build SEP-10 challenge. Sign it outside Postman."
+    },
+    {
+      "key": "signedKybChallengeXdr",
+      "value": "",
+      "description": "Paste the wallet-signed SEP-10 challenge here before Verify buyer with anchor."
+    },
+    {
+      "key": "evidenceId",
+      "value": "",
+      "description": "An evidence id from Submit evidence or the timeline, for Download an evidence file."
+    },
+    {
+      "key": "operatorKey",
+      "value": "",
+      "description": "OPERATOR_API_KEY, for operator-only requests. Never commit a real one."
+    },
+    {
+      "key": "jobId",
+      "value": "",
+      "description": "A job id from List dead jobs, for Retry a dead job."
     }
   ]
 }

@@ -1,4 +1,7 @@
-import type { CommitmentDetail as CommitmentDetailType } from "../api";
+import type { AvailableActions } from "../availableActions";
+import { actionsOf, useAvailableActions } from "../availableActions";
+import { ActionReasons } from "./ActionReasons";
+import type { CommitmentDetail as CommitmentDetailType, Lot } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import { AddressChip } from "./AddressChip";
 import { ConfirmDeliveryForm } from "./ConfirmDeliveryForm";
@@ -43,9 +46,13 @@ type Action = "checkpoint" | "deliver" | null;
  *     been looked up, the lookup form stays on screen.
  */
 
-function nextAction(c: CommitmentDetailType): Action {
-  if (c.status === "Advance1Released") return "checkpoint";
-  if (c.status === "ReadyForDelivery" && c.remainder_funded) return "deliver";
+/**
+ * Which button to offer, from the API's answer (issue #607). No status or
+ * remainder rules live here any more.
+ */
+function nextAction(actions: AvailableActions | null): Action {
+  if (actions?.mark_checkpoint.allowed) return "checkpoint";
+  if (actions?.confirm_delivery.allowed) return "deliver";
   return null;
 }
 
@@ -58,17 +65,21 @@ export function CommitmentDetail({
   actionInFlight,
   actionError,
   onDisputeChanged,
+  lots,
 }: {
   commitment: CommitmentDetailType;
   contractId: string;
   walletAddress: string | null;
   onMarkCheckpoint: () => void;
-  onConfirmDelivery: (deliveredQuantity: number, gradeIndex: number) => void;
+  onConfirmDelivery: (deliveredQuantity: number, gradeIndex: number, lotId?: string) => void;
   actionInFlight: boolean;
   actionError: string | null;
   onDisputeChanged: () => void;
+  lots?: Lot[];
 }) {
-  const action = nextAction(commitment);
+  const actionsState = useAvailableActions(contractId, walletAddress, commitment);
+  const actions = actionsOf(actionsState);
+  const action = nextAction(actions);
 
   return (
     <div className="card">
@@ -77,23 +88,31 @@ export function CommitmentDetail({
         <AddressChip address={contractId} className="contract-id" />
       </div>
 
-      {actionError && <div className="error-banner">{actionError}</div>}
+      {actionError && <div className="error-banner" role="alert">{actionError}</div>}
+      <ActionReasons state={actionsState} names={["mark_checkpoint", "confirm_delivery", "flag_dispute"]} />
 
       <DisputeSection
         commitment={commitment}
         contractId={contractId}
         walletAddress={walletAddress}
+        actions={actions}
         onDisputeChanged={onDisputeChanged}
       />
 
       {action === "checkpoint" && (
-        <button className="action-button" onClick={onMarkCheckpoint} disabled={actionInFlight}>
+        <button
+          type="button"
+          className="action-button"
+          onClick={onMarkCheckpoint}
+          disabled={actionInFlight}
+          aria-busy={actionInFlight}
+        >
           {actionInFlight ? "Marking checkpoint…" : "Mark mid-season checkpoint"}
         </button>
       )}
 
       {commitment.status === "ReadyForDelivery" && !commitment.remainder_funded && (
-        <p className="pending-summary">
+        <p className="pending-summary" role="status">
           The cooperative has signaled they're setting out for delivery, but the buyer hasn't funded the remainder
           yet. Delivery can't be confirmed until they do.
         </p>
@@ -106,6 +125,7 @@ export function CommitmentDetail({
           onSubmit={onConfirmDelivery}
           submitting={actionInFlight}
           submitError={actionError}
+          lots={lots}
         />
       )}
 
@@ -131,7 +151,7 @@ export function CommitmentDetail({
               <dd>{formatBps(commitment.settlement_bps)} of contract value</dd>
             </div>
           </dl>
-          <button className="print-receipt-button" onClick={() => window.print()}>
+          <button type="button" className="print-receipt-button" onClick={() => window.print()}>
             Print receipt
           </button>
         </div>
@@ -164,14 +184,14 @@ export function CommitmentDetail({
         <table className="tranches">
           <thead>
             <tr>
-              <th>Grade</th>
-              <th>Price multiplier</th>
+              <th scope="col">Grade</th>
+              <th scope="col">Price multiplier</th>
             </tr>
           </thead>
           <tbody>
             {commitment.grade_price_bps.map((bps, i) => (
               <tr key={i}>
-                <td>Grade {i}</td>
+                <th scope="row">Grade {i}</th>
                 <td>{formatBps(bps)}</td>
               </tr>
             ))}

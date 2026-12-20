@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DisputeSection } from "./DisputeSection";
+import { disputeActionsFor, noActions } from "../testActions";
 import type { CommitmentDetail } from "../api";
 import * as wallet from "../wallet";
 import { expectNoA11yViolations } from "../a11y";
@@ -13,6 +14,7 @@ import { expectNoA11yViolations } from "../a11y";
 vi.mock("../wallet", () => ({
   signAuthEntry: vi.fn(),
   signTransactionXdr: vi.fn(),
+  signMessage: vi.fn(),
 }));
 
 const baseCommitment: CommitmentDetail = {
@@ -63,7 +65,15 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  // A disputed commitment also renders MediationThread (#582), which reads
+  // /mediation on its own schedule. Answer it here, outside each test's
+  // ordered queue, so it can't steal a response meant for something else.
+  // MediationThread.test.tsx covers the thread itself.
+  vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) =>
+    String(args[0]).endsWith("/mediation")
+      ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))
+      : (fetchMock as unknown as typeof fetch)(...args),
+  );
   vi.mocked(wallet.signAuthEntry).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
 });
@@ -71,14 +81,14 @@ beforeEach(() => {
 describe("DisputeSection", () => {
   it("renders nothing when no wallet is connected", () => {
     const { container } = render(
-      <DisputeSection commitment={baseCommitment} contractId="CXXX" walletAddress={null} onDisputeChanged={vi.fn()} />,
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)} commitment={baseCommitment} contractId="CXXX" walletAddress={null} onDisputeChanged={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
   it("renders nothing for a connected wallet that isn't a party to the commitment", () => {
     const { container } = render(
-      <DisputeSection
+      <DisputeSection actions={noActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress="GSOMEONE_UNRELATEDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
@@ -91,14 +101,14 @@ describe("DisputeSection", () => {
   it("renders nothing while Draft -- flag_dispute()'s reachable range starts at Locked", () => {
     const draft = { ...baseCommitment, status: "Draft" };
     const { container } = render(
-      <DisputeSection commitment={draft} contractId="CXXX" walletAddress={baseCommitment.buyer} onDisputeChanged={vi.fn()} />,
+      <DisputeSection actions={disputeActionsFor(draft.status)} commitment={draft} contractId="CXXX" walletAddress={baseCommitment.buyer} onDisputeChanged={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
   it("shows the flag button for the warehouse operator too, not just buyer/cooperative", async () => {
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.warehouse_operator}
@@ -106,6 +116,21 @@ describe("DisputeSection", () => {
       />,
     );
     expect(await screen.findByRole("button", { name: "Flag a dispute" })).toBeInTheDocument();
+  });
+
+  it("reaches the dispute action in one Tab press", async () => {
+    const user = userEvent.setup();
+    render(
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)}
+        commitment={baseCommitment}
+        contractId="CXXX"
+        walletAddress={baseCommitment.buyer}
+        onDisputeChanged={vi.fn()}
+      />,
+    );
+
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Flag a dispute" })).toHaveFocus();
   });
 
   it("flagging builds, signs, and submits, then calls onDisputeChanged", async () => {
@@ -116,7 +141,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -139,7 +164,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(baseCommitment.status)}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.buyer}
@@ -148,7 +173,7 @@ describe("DisputeSection", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: "Flag a dispute" }));
-    expect(await screen.findByText("User declined to sign")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("User declined to sign");
   });
 
   it("once Disputed, shows the frozen message and a propose-resolution button, and proposing shows the waiting state", async () => {
@@ -171,7 +196,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     const { container } = render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(disputed.status)}
         commitment={disputed}
         contractId="CXXX"
         walletAddress={baseCommitment.warehouse_operator}
@@ -183,6 +208,9 @@ describe("DisputeSection", () => {
     await user.click(screen.getByRole("button", { name: "Propose resolving this dispute" }));
 
     expect(await screen.findByText(/waiting for the other two parties to approve/i)).toBeInTheDocument();
+    // The propose button unmounts, so this live region is what tells a
+    // screen-reader user the proposal went through.
+    expect(screen.getByRole("status")).toHaveTextContent(/waiting for the other two parties to approve/i);
     const proposeCall = fetchMock.mock.calls.find(
       ([url, init]) =>
         String(url).endsWith("/tx/resolve-dispute/propose") && (init as RequestInit | undefined)?.method === "POST",
@@ -218,7 +246,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(disputed.status)}
         commitment={disputed}
         contractId="CXXX"
         walletAddress={baseCommitment.buyer}
@@ -245,6 +273,7 @@ describe("DisputeSection", () => {
       ready_xdr: "READY_XDR",
     };
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: readyProposal })); // initial poll
+    fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "FRESH_READY_XDR" })); // refresh-ready
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "abc" })); // submitTx
 
     vi.mocked(wallet.signTransactionXdr).mockResolvedValueOnce("SIGNED_READY_XDR");
@@ -252,7 +281,7 @@ describe("DisputeSection", () => {
 
     const user = userEvent.setup();
     const { container } = render(
-      <DisputeSection
+      <DisputeSection actions={disputeActionsFor(disputed.status)}
         commitment={disputed}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -264,7 +293,7 @@ describe("DisputeSection", () => {
     await user.click(finalizeButton);
 
     await waitFor(() => expect(onDisputeChanged).toHaveBeenCalled());
-    expect(wallet.signTransactionXdr).toHaveBeenCalledWith("READY_XDR", baseCommitment.cooperative);
+    expect(wallet.signTransactionXdr).toHaveBeenCalledWith("FRESH_READY_XDR", baseCommitment.cooperative);
     const submitCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/transactions/submit"));
     expect(submitCall).toBeDefined();
     expect(String(submitCall?.[1]?.body)).toContain("prop-1"); // completeProposalId included

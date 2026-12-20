@@ -1,5 +1,14 @@
 import { useState } from "react";
 import { durationToSecs, parseTokenAmount, percentToBps, type DurationUnit } from "../amount";
+import { checkExposure } from "../api";
+import { StandingBadge } from "./StandingBadge";
+
+// A Stellar G... public key is exactly 56 base32 characters -- cheap
+// enough to check client-side before firing off a standing lookup on
+// every keystroke of a still-incomplete address (issue #572).
+function looksLikeStellarAddress(value: string): boolean {
+  return /^G[A-Z2-7]{55}$/.test(value.trim());
+}
 
 // Mirrors api/src/server.ts's MIN_CLAIM_WINDOW_SECS/MAX_CLAIM_WINDOW_SECS
 // (and the two window pairs below) — the API enforces these regardless,
@@ -48,7 +57,14 @@ export interface CreateCommitmentFields {
   priceAsset: string;
   oracleMaxAgeSecs: string;
   denominatedAmount: string;
+  transparencyRung: 1 | 2 | 3;
+  coopMarginBps: number;
   rolesAcknowledged: boolean;
+  // Optional, API-only (not sent on-chain): the dimensions exposure
+  // limits (#555) are checked against. Left blank, a commitment is only
+  // ever checked against a per-cooperative limit.
+  region: string;
+  crop: string;
 }
 
 const emptyFields: CreateCommitmentFields = {
@@ -71,7 +87,11 @@ const emptyFields: CreateCommitmentFields = {
   priceAsset: "",
   oracleMaxAgeSecs: String(60 * 60 * 24), // a day, same non-claim as the windows above
   denominatedAmount: "",
+  transparencyRung: 1,
+  coopMarginBps: 0,
   rolesAcknowledged: false,
+  region: "",
+  crop: "",
 };
 
 // What the buyer actually types: token units (USDC), a number plus a
@@ -85,6 +105,7 @@ interface FriendlyInputs {
   amount: string;
   advance1Pct: string;
   advance2Pct: string;
+  coopMarginPct: string;
   claim: WindowInput;
   remainder: WindowInput;
   delivery: WindowInput;
@@ -94,10 +115,25 @@ const emptyInputs: FriendlyInputs = {
   amount: "",
   advance1Pct: "0",
   advance2Pct: "0",
+  coopMarginPct: "5",
   claim: { value: "1", unit: "days" },
   remainder: { value: "7", unit: "days" },
   delivery: { value: "120", unit: "days" },
 };
+
+/** Computes a worked example of Rung 3 cooperative service margin & member amounts. */
+export function computeRung3WorkedExample(totalUnits: number, coopMarginBps: number): {
+  sampleTotal: number;
+  coopMarginAmount: number;
+  memberPoolAmount: number;
+  exampleMember25Pct: number;
+} {
+  const sampleTotal = totalUnits > 0 ? totalUnits : 1000;
+  const coopMarginAmount = (sampleTotal * coopMarginBps) / 10_000;
+  const memberPoolAmount = sampleTotal - coopMarginAmount;
+  const exampleMember25Pct = memberPoolAmount * 0.25;
+  return { sampleTotal, coopMarginAmount, memberPoolAmount, exampleMember25Pct };
+}
 
 /** Converts the friendly inputs into the API-shaped fields. Returns an error message instead of throwing. */
 export function applyFriendlyInputs(
@@ -106,12 +142,14 @@ export function applyFriendlyInputs(
 ): { fields: CreateCommitmentFields } | { error: string } {
   try {
     const totalAmount = parseTokenAmount(inputs.amount.trim() === "" ? "0" : inputs.amount).toString();
+    const coopMarginBps = fields.transparencyRung === 3 ? percentToBps(inputs.coopMarginPct || "0") : 0;
     return {
       fields: {
         ...fields,
         totalAmount,
         advance1Bps: percentToBps(inputs.advance1Pct),
         advance2Bps: percentToBps(inputs.advance2Pct),
+        coopMarginBps,
         claimWindowSecs: durationToSecs(inputs.claim.value, inputs.claim.unit),
         remainderWindowSecs: durationToSecs(inputs.remainder.value, inputs.remainder.unit),
         deliveryWindowSecs: durationToSecs(inputs.delivery.value, inputs.delivery.unit),
@@ -138,9 +176,9 @@ export function validateCreateCommitmentFields(fields: CreateCommitmentFields): 
   if (!fields.token.trim()) return "Token contract address is required.";
   const totalAmount = BigInt(fields.totalAmount || "0");
   if (totalAmount <= 0n) return "Total amount must be greater than zero.";
-  if (fields.advance1Bps < 0 || fields.advance1Bps > 10_000) return "Advance 1 share must be between 0% and 100%.";
-  if (fields.advance2Bps < 0 || fields.advance2Bps > 10_000) return "Advance 2 share must be between 0% and 100%.";
-  if (fields.advance1Bps + fields.advance2Bps > 10_000) return "Advance 1 and Advance 2 shares can't add up to more than 100%.";
+  if (fields.advance1Bps < 0 || fields.advance1Bps > 10_000) return "Advance 1 share must be between 0 and 10000 basis points.";
+  if (fields.advance2Bps < 0 || fields.advance2Bps > 10_000) return "Advance 2 share must be between 0 and 10000 basis points.";
+  if (fields.advance1Bps + fields.advance2Bps > 10_000) return "Advance 1 and Advance 2 shares can't add up to more than 10000 (100%).";
   const claimWindowSecs = Number(fields.claimWindowSecs);
   if (claimWindowSecs < MIN_CLAIM_WINDOW_SECS || claimWindowSecs > MAX_CLAIM_WINDOW_SECS) {
     return `Claim window must be between ${MIN_CLAIM_WINDOW_SECS} and ${MAX_CLAIM_WINDOW_SECS} seconds.`;
@@ -179,6 +217,9 @@ export function validateCreateCommitmentFields(fields: CreateCommitmentFields): 
       return "Deal value in the price asset must be a whole number.";
     }
   }
+  if (fields.transparencyRung === 3 && (fields.coopMarginBps < 0 || fields.coopMarginBps > 10_000)) {
+    return "Cooperative service margin must be between 0% and 100%.";
+  }
   // Not enforced by the API (it can't know whether a UI showed this) —
   // enforced here so a buyer can't lock a commitment without ever having
   // been shown what a missed remainder deadline means. See site/roles.html.
@@ -208,17 +249,29 @@ export function CreateCommitmentForm({
   onSubmit,
   submitting,
   submitError,
+  checkExposureFn = checkExposure,
 }: {
   onSubmit: (fields: CreateCommitmentFields) => void;
   submitting: boolean;
   submitError: string | null;
+  /** Test hook: inject a fake exposure check instead of calling the real API. */
+  checkExposureFn?: typeof checkExposure;
 }) {
   const [fields, setFields] = useState<CreateCommitmentFields>(emptyFields);
   const [inputs, setInputs] = useState<FriendlyInputs>(emptyInputs);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [checkingExposure, setCheckingExposure] = useState(false);
+  // Warn-mode concentration-limit breaches (#555) for the fields last
+  // checked. Block-mode breaches never reach this state — they go
+  // straight to validationError and stop submission outright.
+  const [exposureWarnings, setExposureWarnings] = useState<string[]>([]);
+  const [warningAcknowledged, setWarningAcknowledged] = useState(false);
 
   function update<K extends keyof CreateCommitmentFields>(key: K, value: CreateCommitmentFields[K]) {
     setFields((prev) => ({ ...prev, [key]: value }));
+    // Any field change invalidates a stale exposure check against the old amount/region/crop.
+    setExposureWarnings([]);
+    setWarningAcknowledged(false);
   }
 
   function toggleFxConversion(enabled: boolean) {
@@ -228,7 +281,7 @@ export function CreateCommitmentForm({
     }
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const converted = applyFriendlyInputs(fields, inputs);
     if ("error" in converted) {
@@ -237,14 +290,70 @@ export function CreateCommitmentForm({
     }
     const error = validateCreateCommitmentFields(converted.fields);
     setValidationError(error);
-    if (!error) onSubmit(converted.fields);
+    if (error) return;
+
+    if (exposureWarnings.length > 0) {
+      if (!warningAcknowledged) return;
+      onSubmit(converted.fields);
+      return;
+    }
+
+    setCheckingExposure(true);
+    try {
+      const { breaches, blocked } = await checkExposureFn({
+        cooperativeAddress: converted.fields.cooperative,
+        region: converted.fields.region,
+        crop: converted.fields.crop,
+        amount: converted.fields.totalAmount,
+      });
+      if (blocked) {
+        setValidationError(
+          `This commitment exceeds a concentration limit that cannot be overridden: ${breaches
+            .filter((b) => b.mode === "block")
+            .map((b) => `${b.scopeType} ${b.scopeValue} (limit ${b.limitAmount})`)
+            .join(", ")}.`,
+        );
+        return;
+      }
+      if (breaches.length > 0) {
+        setExposureWarnings(
+          breaches.map(
+            (b) => `This commitment would bring ${b.scopeType} "${b.scopeValue}" to ${b.projectedAmount}, over its configured limit of ${b.limitAmount}.`,
+          ),
+        );
+        return;
+      }
+      onSubmit(converted.fields);
+    } catch (err) {
+      // The exposure check itself failing (network, 5xx) shouldn't silently
+      // let an uncapped commitment through -- surface it like any other error.
+      setValidationError(err instanceof Error ? err.message : "Unable to check concentration limits.");
+    } finally {
+      setCheckingExposure(false);
+    }
   }
 
   return (
-    <form className="create-commitment-form" onSubmit={handleSubmit}>
-      <h3>Create a new commitment</h3>
+    <form className="create-commitment-form" aria-labelledby="create-commitment-heading" onSubmit={handleSubmit}>
+      <h2 id="create-commitment-heading">Create a new commitment</h2>
 
-      {(validationError ?? submitError) && <div className="error-banner">{validationError ?? submitError}</div>}
+      {(validationError ?? submitError) && <div className="error-banner" role="alert">{validationError ?? submitError}</div>}
+
+      {exposureWarnings.length > 0 && (
+        <div className="error-banner" role="alert" id="exposure-warning-banner">
+          {exposureWarnings.map((warning) => (
+            <p key={warning}>{warning}</p>
+          ))}
+          <label className="consent-checkbox">
+            <input
+              type="checkbox"
+              checked={warningAcknowledged}
+              onChange={(e) => setWarningAcknowledged(e.target.checked)}
+            />
+            <span>I understand this exceeds a configured concentration limit and want to proceed anyway.</span>
+          </label>
+        </div>
+      )}
 
       <label htmlFor="cooperative-address">Cooperative address</label>
       <input
@@ -254,6 +363,7 @@ export function CreateCommitmentForm({
         placeholder="G..."
         spellCheck={false}
       />
+      {looksLikeStellarAddress(fields.cooperative) && <StandingBadge address={fields.cooperative.trim()} />}
 
       <label htmlFor="warehouse-address">Warehouse operator address</label>
       <input
@@ -280,6 +390,22 @@ export function CreateCommitmentForm({
         onChange={(e) => setInputs((p) => ({ ...p, amount: e.target.value.replace(/[^0-9.]/g, "") }))}
         placeholder="100.00"
         inputMode="decimal"
+      />
+
+      <label htmlFor="commitment-region">Region (optional, for concentration limits)</label>
+      <input
+        id="commitment-region"
+        value={fields.region}
+        onChange={(e) => update("region", e.target.value)}
+        placeholder="e.g. Kano"
+      />
+
+      <label htmlFor="commitment-crop">Crop (optional, for concentration limits)</label>
+      <input
+        id="commitment-crop"
+        value={fields.crop}
+        onChange={(e) => update("crop", e.target.value)}
+        placeholder="e.g. cocoa"
       />
 
       <label htmlFor="advance1-pct">Advance 1 share (%)</label>
@@ -372,6 +498,7 @@ export function CreateCommitmentForm({
 
       <label className="consent-checkbox">
         <input
+          id="fx-conversion-checkbox"
           type="checkbox"
           checked={fields.fxConversionEnabled}
           onChange={(e) => toggleFxConversion(e.target.checked)}
@@ -415,11 +542,76 @@ export function CreateCommitmentForm({
             placeholder="500000000"
             inputMode="numeric"
           />
+          {/* Issue #8 / PRD §4.2. The live rate route is per-commitment
+              (GET /commitments/:id/oracle-rate reads through the contract's
+              own oracle config), so nothing can be quoted until it exists.
+              Say where the estimate shows up and what kind of number it is,
+              rather than leaving the buyer with no sense of FX exposure. */}
+          <p className="fx-note" id="fx-exposure-note">
+            You carry the FX risk on this deal: the conversion to the settlement token happens at settlement, at that
+            day&apos;s rate. You top up any shortfall or get any excess refunded. Once the commitment is created, its page
+            shows a live estimate range from the Reflector oracle.
+          </p>
+        </>
+      )}
+
+      <label htmlFor="transparency-rung">Transparency ladder rung</label>
+      <select
+        id="transparency-rung"
+        value={String(fields.transparencyRung)}
+        onChange={(e) => {
+          const rung = Number(e.target.value) as 1 | 2 | 3;
+          update("transparencyRung", rung);
+          if (rung !== 3) {
+            update("coopMarginBps", 0);
+          } else {
+            const parsed = Number(inputs.coopMarginPct || "0");
+            update("coopMarginBps", Number.isFinite(parsed) ? Math.round(parsed * 100) : 0);
+          }
+        }}
+      >
+        <option value="1">Rung 1 — Transparent allocation (cooperative wallet default)</option>
+        <option value="2">Rung 2 — Opt-in direct member payouts (with consent)</option>
+        <option value="3">Rung 3 — Direct by default + cooperative service margin</option>
+      </select>
+
+      {fields.transparencyRung === 3 && (
+        <>
+          <label htmlFor="coop-margin-pct">Cooperative service margin (%)</label>
+          <input
+            id="coop-margin-pct"
+            value={inputs.coopMarginPct}
+            onChange={(e) => {
+              const next = e.target.value.replace(/[^0-9.]/g, "");
+              setInputs((p) => ({ ...p, coopMarginPct: next }));
+              const parsed = Number(next || "0");
+              if (Number.isFinite(parsed)) {
+                update("coopMarginBps", Math.round(parsed * 100));
+              }
+            }}
+            inputMode="decimal"
+            placeholder="5"
+          />
+          {(() => {
+            const rawMarginPct = Number(inputs.coopMarginPct || "0");
+            const marginBps = Number.isFinite(rawMarginPct) ? Math.max(0, Math.min(10_000, Math.round(rawMarginPct * 100))) : 0;
+            const totalNum = Number(inputs.amount || "0");
+            const ex = computeRung3WorkedExample(Number.isFinite(totalNum) ? totalNum : 0, marginBps);
+            return (
+              <p className="fx-note" id="rung3-worked-example">
+                <strong>Worked example ({ex.sampleTotal.toFixed(2)} USDC):</strong> Cooperative service margin ({marginBps} bps) ={" "}
+                <strong>{ex.coopMarginAmount.toFixed(2)} USDC</strong>; Member pool ={" "}
+                <strong>{ex.memberPoolAmount.toFixed(2)} USDC</strong> (a 25% member share receives{" "}
+                <strong>{ex.exampleMember25Pct.toFixed(2)} USDC</strong>).
+              </p>
+            );
+          })()}
         </>
       )}
 
       <label className="consent-checkbox">
         <input
+          id="roles-acknowledged-checkbox"
           type="checkbox"
           checked={fields.rolesAcknowledged}
           onChange={(e) => update("rolesAcknowledged", e.target.checked)}
@@ -438,8 +630,12 @@ export function CreateCommitmentForm({
         </span>
       </label>
 
-      <button type="submit" disabled={submitting}>
-        {submitting ? "Creating…" : "Create commitment"}
+      <button
+        type="submit"
+        disabled={submitting || checkingExposure || (exposureWarnings.length > 0 && !warningAcknowledged)}
+        aria-busy={submitting || checkingExposure}
+      >
+        {submitting ? "Creating…" : checkingExposure ? "Checking limits…" : "Create commitment"}
       </button>
     </form>
   );

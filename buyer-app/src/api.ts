@@ -1,3 +1,4 @@
+import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
@@ -100,6 +101,12 @@ export function getCommitment(contractId: string): Promise<CommitmentDetail> {
   return get<CommitmentDetail>(`/commitments/${encodeURIComponent(contractId)}`);
 }
 
+export function getAvailableActions(contractId: string, party: string): Promise<AvailableActionsResponse> {
+  return get<AvailableActionsResponse>(
+    `/commitments/${encodeURIComponent(contractId)}/available-actions?party=${encodeURIComponent(party)}`,
+  );
+}
+
 /**
  * Postgres-cached list — the only way to enumerate commitments, since the
  * chain has no such query. Pass `{ limit, offset }` to fetch one page of
@@ -129,6 +136,36 @@ export function deployCommitment(): Promise<{ contractId: string }> {
   return post<{ contractId: string }>("/commitments/deploy", {});
 }
 
+/** Mirrors api/src/exposureLimits.ts's ExposureBreach (#555). */
+export interface ExposureBreach {
+  scopeType: "cooperative" | "region" | "crop";
+  scopeValue: string;
+  mode: "warn" | "block";
+  limitAmount: string;
+  currentAmount: string;
+  projectedAmount: string;
+}
+
+/** Checks a prospective commitment against any configured concentration limits before the buyer signs. */
+export function checkExposure(input: {
+  cooperativeAddress: string;
+  region?: string;
+  crop?: string;
+  amount: string;
+}): Promise<{ breaches: ExposureBreach[]; blocked: boolean }> {
+  return post<{ breaches: ExposureBreach[]; blocked: boolean }>("/exposure-limits/check", input);
+}
+
+/** Records a commitment's amount toward future exposure checks, once its initialize transaction has actually been submitted. */
+export function recordExposure(input: {
+  cooperativeAddress: string;
+  region?: string;
+  crop?: string;
+  amount: string;
+}): Promise<unknown> {
+  return post("/exposure-limits/record", input);
+}
+
 export interface InitializeFields {
   buyer: string;
   cooperative: string;
@@ -155,9 +192,45 @@ export function buildInitializeTx(contractId: string, fields: InitializeFields):
   return post<{ xdr: string }>(`/commitments/${encodeURIComponent(contractId)}/tx/initialize`, fields, { retry: true });
 }
 
+/** Mirrors api/src/server.ts's submit endpoint vocabulary. PENDING means the
+ * envelope was accepted but confirmation outlived the API's poll window; the
+ * UI must follow GET /transactions/:hash before treating the write as done. */
 export interface SubmitResult {
-  status: "SUCCESS" | "FAILED";
+  status: "SUCCESS" | "FAILED" | "PENDING";
   hash: string;
+}
+
+/** Follow-up for a PENDING submit: the API applies the deferred cache and
+ * completeProposalId side effects when this endpoint first sees SUCCESS. */
+export function getTransactionStatus(hash: string): Promise<SubmitResult> {
+  return get<SubmitResult>(`/transactions/${encodeURIComponent(hash)}`);
+}
+
+/** Bounded polling of a PENDING hash; attempts/interval are injectable so
+ * tests don't need to wait out the real confirmation window. */
+export async function waitForTransaction(
+  hash: string,
+  {
+    attempts = 20,
+    intervalMs = 1_500,
+    sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  }: { attempts?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<SubmitResult> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const result = await getTransactionStatus(hash);
+    if (result.status !== "PENDING") return result;
+    if (attempt < attempts - 1) await sleep(intervalMs);
+  }
+  throw new Error(`Transaction ${hash} is still pending — check its status again shortly`);
+}
+
+export function assertSubmitted(result: SubmitResult): void {
+  if (result.status === "PENDING") {
+    throw new Error(`Transaction ${result.hash} is still pending — check its status again shortly`);
+  }
+  if (result.status === "FAILED") {
+    throw new Error(`Transaction ${result.hash} failed on chain`);
+  }
 }
 
 /** Submits a signed envelope. `refreshContractId` also refreshes the API's Postgres cache; `completeProposalId` marks a staged cancellation proposal finished. */
@@ -169,7 +242,7 @@ export function submitTx(signedXdr: string, refreshContractId?: string, complete
 export interface MultisigProposal {
   id: string;
   contract_id: string;
-  method: "cancel" | "reassign_buyer" | "resolve_dispute";
+  method: "cancel" | "reassign_buyer" | "resolve_dispute" | "resolve_dispute_split";
   proposer_address: string;
   status: "pending" | "ready" | "completed";
   pending_entries: { address: string; entry_xdr: string }[];
@@ -223,5 +296,221 @@ export function signMultisigProposal(
   return post<MultisigProposal>(`/commitments/${encodeURIComponent(contractId)}/tx/propose/${proposalId}/sign`, {
     signerPublicKey,
     signedEntryXdr,
+  });
+}
+
+/**
+ * Rebuilds a ready proposal's final XDR at finalize time. The stored `ready_xdr`
+ * was built when the last signer posted, with a 300 s time bound and a snapshot
+ * of the proposer's sequence number, so by the time the proposer actually
+ * clicks Finalize it can already be expired or have a stale sequence. The
+ * freshly built envelope reuses the signed auth entries and simulation
+ * footprint, so no signature is invalidated. Not retried: unlike a build, the
+ * refresh has no side effects but also no need to race a retry.
+ */
+export function refreshReadyProposalXdr(contractId: string, proposalId: string): Promise<{ xdr: string }> {
+  return post<{ xdr: string }>(
+    `/commitments/${encodeURIComponent(contractId)}/tx/propose/${encodeURIComponent(proposalId)}/refresh-ready`,
+    {},
+  );
+}
+
+// ---- Buyer KYB via anchor verification (issue #11, api/src/kyb.ts) ----
+
+export interface KybConfig {
+  /** "enforce" means the API refuses to put an unverified buyer on a new commitment. */
+  enforcement: "off" | "enforce";
+  trustedAnchors: string[];
+  validityDays: number;
+}
+
+export interface BuyerVerification {
+  account: string;
+  anchor_domain: string;
+  sep12_status: "ACCEPTED" | "PROCESSING" | "NEEDS_INFO" | "REJECTED";
+  sep12_customer_id: string | null;
+  checked_at: string;
+  expires_at: string | null;
+}
+
+export interface BuyerVerificationStatus {
+  account: string;
+  verified: boolean;
+  current: BuyerVerification | null;
+  latest: BuyerVerification | null;
+}
+
+export function getKybConfig(): Promise<KybConfig> {
+  return get<KybConfig>("/kyb/config");
+}
+
+export function getBuyerVerification(address: string): Promise<BuyerVerificationStatus> {
+  return get<BuyerVerificationStatus>(`/kyb/buyers/${encodeURIComponent(address)}`);
+}
+
+/**
+ * The anchor's SEP-10 challenge for `account`, already validated by the
+ * API (genuine anchor signature, can never be submitted to the network).
+ * The buyer's wallet signs it next. Retry-safe: fetching a challenge has
+ * no side effects.
+ */
+export function createKybChallenge(account: string, anchorDomain: string): Promise<{ transaction: string; networkPassphrase: string }> {
+  return post("/kyb/challenge", { account, anchorDomain }, { retry: true });
+}
+
+/** Exchanges the signed challenge with the anchor and records its SEP-12 verdict. Not retried. */
+export function verifyKyb(
+  account: string,
+  anchorDomain: string,
+  transaction: string,
+): Promise<BuyerVerification & { verified: boolean }> {
+  return post("/kyb/verify", { account, anchorDomain, transaction });
+}
+
+/** Mirrors GET /commitments/:contractId/oracle-config. `config` is null for a plain deal with no FX conversion. */
+export interface OracleConfig {
+  oracleContract: string;
+  priceAsset: string;
+  maxAgeSecs: string;
+  denominatedAmount: string;
+}
+
+/** Live on-chain read of the commitment's oracle config (PRD §16.3 / §4.2 option (b)). */
+export function getOracleConfig(contractId: string): Promise<{ config: OracleConfig | null }> {
+  return get<{ config: OracleConfig | null }>(`/commitments/${encodeURIComponent(contractId)}/oracle-config`);
+}
+
+/**
+ * A genuinely live Reflector quote, read through the contract on every
+ * call (never cached by the API). Rejects when the quote is stale, missing,
+ * or no oracle is configured; the API answers those as a 409 with the
+ * contract's own error name.
+ */
+export function getOracleRate(contractId: string): Promise<{ price: string; timestamp: string }> {
+  return get<{ price: string; timestamp: string }>(`/commitments/${encodeURIComponent(contractId)}/oracle-rate`);
+}
+
+/** Mirrors api/src/mediationRoutes.ts's serialized entry (issue #582). */
+export interface MediationEntry {
+  id: string;
+  kind: "message" | "offer" | "system";
+  author: string | null;
+  /** Text, or for a system entry its event key: offer_accepted, offer_withdrawn or offer_superseded. */
+  body: string;
+  offerType: "resume" | "split" | null;
+  cooperativeBps: number | null;
+  status: "open" | "accepted" | "withdrawn" | "superseded" | null;
+  acceptedBy: string | null;
+  proposalId: string | null;
+  offerId: string | null;
+  createdAt: string;
+}
+
+export interface MediationThread {
+  disputed: boolean;
+  disputeDeadline: string | null;
+  entries: MediationEntry[];
+}
+
+/** A signed write: see src/mediation.ts for the text that is signed. */
+export interface SignedFields {
+  issuedAt: number;
+  signature: string;
+}
+
+export function getMediationThread(contractId: string): Promise<MediationThread> {
+  return get<MediationThread>(`/commitments/${encodeURIComponent(contractId)}/mediation`);
+}
+
+export function postMediationMessage(contractId: string, authorPublicKey: string, body: string, signed: SignedFields) {
+  return post<MediationEntry>(`/commitments/${encodeURIComponent(contractId)}/mediation/messages`, {
+    authorPublicKey,
+    body,
+    ...signed,
+  });
+}
+
+export function postMediationOffer(
+  contractId: string,
+  authorPublicKey: string,
+  offer: { offerType: "resume" | "split"; cooperativeBps: number | null; body: string },
+  signed: SignedFields,
+) {
+  return post<MediationEntry>(`/commitments/${encodeURIComponent(contractId)}/mediation/offers`, {
+    authorPublicKey,
+    offerType: offer.offerType,
+    ...(offer.offerType === "split" ? { cooperativeBps: offer.cooperativeBps } : {}),
+    body: offer.body,
+    ...signed,
+  });
+}
+
+export function acceptMediationOffer(contractId: string, offerId: string, accepterPublicKey: string, signed: SignedFields) {
+  return post<{ offer: MediationEntry; proposal: unknown }>(
+    `/commitments/${encodeURIComponent(contractId)}/mediation/offers/${encodeURIComponent(offerId)}/accept`,
+    { accepterPublicKey, ...signed },
+  );
+}
+
+export function withdrawMediationOffer(contractId: string, offerId: string, authorPublicKey: string, signed: SignedFields) {
+  return post<MediationEntry>(
+    `/commitments/${encodeURIComponent(contractId)}/mediation/offers/${encodeURIComponent(offerId)}/withdraw`,
+    { authorPublicKey, ...signed },
+  );
+}
+export interface AllocationMember {
+  memberHash: string;
+  shareBps: number;
+  payoutAddress?: string | null;
+  hasPayoutRoute?: boolean;
+}
+
+export async function getAllocationLedger(contractId: string): Promise<AllocationMember[] | null> {
+  try {
+    const { members } = await get<{ members: AllocationMember[] }>(
+      `/commitments/${encodeURIComponent(contractId)}/allocation`,
+    );
+    return Array.isArray(members) ? members : null;
+  } catch (err) {
+    if (err instanceof Error && /AllocationNotSet|Error\(Contract, #23\)/.test(err.message)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export interface RungSettings {
+  contractId: string;
+  transparencyRung: 1 | 2 | 3;
+  coopMarginBps: number;
+  rung2CoopConsented: boolean;
+  rung2BuyerConsented: boolean;
+  rung2CoopSignedAt?: string | null;
+  rung2BuyerSignedAt?: string | null;
+  rung2Active: boolean;
+  totalMembers: number;
+  membersWithRoutes: number;
+  membersMissingRoutes: number;
+}
+
+export function getRungSettings(contractId: string): Promise<RungSettings> {
+  return get<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung-settings`);
+}
+
+export function updateRungSettings(
+  contractId: string,
+  settings: { transparencyRung: 1 | 2 | 3; coopMarginBps: number },
+): Promise<RungSettings> {
+  return post<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung-settings`, settings);
+}
+
+export function consentRung2(
+  contractId: string,
+  signerPublicKey: string,
+  role: "cooperative" | "buyer",
+): Promise<RungSettings> {
+  return post<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung2/consent`, {
+    signerPublicKey,
+    role,
   });
 }

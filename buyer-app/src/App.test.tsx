@@ -1,9 +1,11 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import type { CommitmentDetail, CommitmentSummary } from "./api";
 import * as wallet from "./wallet";
+import type { ActionName } from "./availableActions";
+import { withAvailableActions } from "./testActions";
 
 // Mocked at the module boundary -- see coop-pwa's identical App.test.tsx
 // comment for why (no real Freighter extension exists in this
@@ -13,6 +15,22 @@ vi.mock("./wallet", () => ({
   connectWallet: vi.fn(),
   signTransactionXdr: vi.fn(),
 }));
+
+// KybSection makes its own two requests once a wallet connects, which
+// would shift every queued fetch response below. Its behaviour is covered
+// in KybSection.test.tsx. Here it is replaced by a stub that reports
+// whatever KYB state a test sets, so App's create-commitment gate can be
+// tested on its own terms.
+const kybState = vi.hoisted(() => ({ current: { required: false, verified: false } }));
+vi.mock("./components/KybSection", async () => {
+  const { useEffect } = await import("react");
+  return {
+    KybSection: ({ onStatusChange }: { onStatusChange: (s: { required: boolean; verified: boolean }) => void }) => {
+      useEffect(() => onStatusChange(kybState.current), [onStatusChange]);
+      return null;
+    },
+  };
+});
 
 /**
  * Component-level tests, fetch mocked at the network boundary -- see
@@ -81,13 +99,34 @@ function jsonResponse(body: unknown, ok = true) {
   } as Response;
 }
 
-let fetchMock: ReturnType<typeof vi.fn>;
+// What the API would say the connected wallet may do; tests override it.
+let allowedActions: ActionName[] = [];
+let fetchMock: Mock<typeof fetch>;
 
 beforeEach(() => {
-  fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  allowedActions = ["lock"];
+  fetchMock = vi.fn<typeof fetch>();
+  // FxEstimateSection reads /oracle-config for every detail it shows.
+  // These tests are all plain deals (no oracle), so answer that one route
+  // here, outside the ordered mockResolvedValueOnce queue each test builds;
+  // otherwise it would steal a response meant for something else.
+  // FxEstimateSection.test.tsx covers the oracle-configured paths.
+  vi.stubGlobal(
+    "fetch",
+    withAvailableActions(
+      (url: RequestInfo | URL, init?: RequestInit) =>
+        String(url).endsWith("/oracle-config")
+          ? Promise.resolve(jsonResponse({ config: null }))
+          : // MediationThread (#582) reads /mediation for a disputed commitment, same reasoning.
+            String(url).endsWith("/mediation")
+            ? Promise.resolve(jsonResponse({ disputed: false, disputeDeadline: null, entries: [] }))
+            : fetchMock(url, init),
+      () => allowedActions,
+    ),
+  );
   vi.mocked(wallet.connectWallet).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
+  kybState.current = { required: false, verified: false };
 });
 
 afterEach(() => {
@@ -191,11 +230,13 @@ describe("App", () => {
     const draftSummary = { ...summary, status: "Draft" };
     const draftDetail: CommitmentDetail = { ...detail, status: "Draft" };
     const lockedDetail: CommitmentDetail = { ...detail, status: "Locked" };
+    allowedActions = ["lock", "cancel", "reassign_buyer"]; // the API allows these on a Draft, so those sections poll
 
     fetchMock.mockResolvedValueOnce(jsonResponse([draftSummary])); // initial list
     fetchMock.mockResolvedValueOnce(jsonResponse(draftDetail)); // click row -> detail
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection's background poll (Draft is cancellable)
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection's background poll (Draft is reassignable)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's read
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR" })); // buildTx
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "abc" })); // submitTx
     fetchMock.mockResolvedValueOnce(jsonResponse(lockedDetail)); // post-lock refresh
@@ -226,12 +267,16 @@ describe("App", () => {
     const deliveredDetail: CommitmentDetail = { ...detail, status: "Delivered" };
     const settledDetail: CommitmentDetail = { ...detail, status: "Settled" };
     const thirdPartyWallet = "GSOME_UNRELATED_THIRD_PARTY_WALLET";
+    allowedActions = ["settle"];
 
     fetchMock.mockResolvedValueOnce(jsonResponse([deliveredSummary]));
     fetchMock.mockResolvedValueOnce(jsonResponse(deliveredDetail));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's read
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_SETTLE_XDR" }));
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "def" }));
     fetchMock.mockResolvedValueOnce(jsonResponse(settledDetail));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // SettlementExplainer's rung-settings read
+    fetchMock.mockResolvedValueOnce(jsonResponse({ members: [] })); // SettlementExplainer's allocation read
 
     vi.mocked(wallet.connectWallet).mockResolvedValueOnce(thirdPartyWallet);
     vi.mocked(wallet.signTransactionXdr).mockResolvedValueOnce("SIGNED_SETTLE_XDR");
@@ -245,6 +290,22 @@ describe("App", () => {
 
     await waitFor(() => expect(screen.getByText("Settled")).toBeInTheDocument());
     expect(wallet.signTransactionXdr).toHaveBeenCalledWith("UNSIGNED_SETTLE_XDR", thirdPartyWallet);
+
+    const settleBuildCall = fetchMock.mock.calls.find(
+      ([url]) => String(url).endsWith(`/commitments/${encodeURIComponent(deliveredSummary.contract_id)}/tx/settle`),
+    );
+    expect(settleBuildCall).toBeDefined();
+    expect(JSON.parse(String(settleBuildCall?.[1]?.body))).toEqual({ sourcePublicKey: thirdPartyWallet });
+
+    const submitCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/transactions/submit"));
+    expect(submitCall).toBeDefined();
+    expect(JSON.parse(String(submitCall?.[1]?.body))).toEqual({
+      xdr: "SIGNED_SETTLE_XDR",
+      refreshContractId: deliveredSummary.contract_id,
+    });
+
+    const detailUrl = `/commitments/${encodeURIComponent(deliveredSummary.contract_id)}`;
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith(detailUrl))).toHaveLength(2);
   });
 
   it("shows an action error banner, not a crash, if signing is rejected", async () => {
@@ -255,6 +316,7 @@ describe("App", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(draftDetail));
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection's background poll (Draft is cancellable)
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection's background poll (Draft is reassignable)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 })); // Rung2ConsentSection's read
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_XDR" }));
 
     vi.mocked(wallet.connectWallet).mockResolvedValueOnce(detail.buyer);
@@ -279,9 +341,11 @@ describe("App", () => {
     // explicit timeout, same reasoning as stellar.test.ts's live tests.
 
     fetchMock.mockResolvedValueOnce(jsonResponse([])); // initial list
+    fetchMock.mockResolvedValueOnce(jsonResponse({ breaches: [], blocked: false })); // checkExposure (#555)
     fetchMock.mockResolvedValueOnce(jsonResponse({ contractId: newContractId })); // deployCommitment
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_INIT_XDR" })); // buildInitializeTx
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "xyz" })); // submitTx
+    fetchMock.mockResolvedValueOnce(jsonResponse({})); // recordExposure (#555), best-effort
     fetchMock.mockResolvedValueOnce(jsonResponse([])); // refreshList after create
     fetchMock.mockResolvedValueOnce(jsonResponse(newDetail)); // loadDetail(newContractId)
 
@@ -351,4 +415,24 @@ describe("App", () => {
     // The second request asked for the page after the 20 already loaded.
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain("limit=20&offset=20");
   }, 15_000);
+  it("disables Create commitment until KYB is done when the API enforces it", async () => {
+    kybState.current = { required: true, verified: false };
+    fetchMock.mockResolvedValueOnce(jsonResponse([]));
+    vi.mocked(wallet.connectWallet).mockResolvedValueOnce("GNEWBUYER");
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Connect wallet" }));
+    expect(await screen.findByRole("button", { name: "Create commitment" })).toBeDisabled();
+    expect(screen.getByText(/Complete business verification above/)).toBeInTheDocument();
+  });
+
+  it("allows Create commitment for a verified buyer under enforcement", async () => {
+    kybState.current = { required: true, verified: true };
+    fetchMock.mockResolvedValueOnce(jsonResponse([]));
+    vi.mocked(wallet.connectWallet).mockResolvedValueOnce("GNEWBUYER");
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Connect wallet" }));
+    expect(await screen.findByRole("button", { name: "Create commitment" })).toBeEnabled();
+  });
 });

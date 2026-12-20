@@ -7,6 +7,12 @@
   --void-raised: #121a16;
   --void-line: #23302a;
   --void-line-soft: #1a2420;
+  /* Stronger divider for the boundary of an interactive control. WCAG
+     1.4.11 wants 3:1 for that edge, which --void-line doesn't meet against
+     --void-raised (1.29:1) -- a ghost button's outline was effectively
+     invisible. #5c6b62 measures 3.15:1 on --void-raised and 3.37:1 on
+     --void. */
+  --void-line-strong: #5c6b62;
 
   --bone: #f3f1e9;
   --bone-dim: #c9c6ba;
@@ -27,12 +33,29 @@
   box-sizing: border-box;
 }
 
+/* Visible keyboard focus (issue #9): this app had none. :focus-visible,
+   not :focus, so a mouse click doesn't draw the ring a keyboard tab needs.
+   Same rule as buyer-app's. */
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
 body {
   margin: 0;
   background: var(--void);
   color: var(--bone);
   font-family: var(--body);
   -webkit-font-smoothing: antialiased;
+}
+
+/* On-brand focus ring — the default browser outline is low-contrast or
+   inconsistent against --void, so keyboard navigation needs a crisp,
+   high-contrast visible indicator. */
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+  border-radius: 2px;
 }
 
 /* Visually hidden but present for screen readers — the input's
@@ -137,6 +160,13 @@ main {
   cursor: not-allowed;
 }
 
+.lookup button:focus-visible,
+.refresh-button:focus-visible,
+.load-more-button:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+
 .wallet-button {
   background: var(--gold);
   color: var(--void);
@@ -168,6 +198,11 @@ main {
   margin-bottom: 20px;
 }
 
+.action-button:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+
 .action-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -181,7 +216,20 @@ main {
 .action-button.secondary {
   background: transparent;
   color: var(--bone);
-  border: 1px solid var(--void-line);
+  /* Outlines the control itself, so it needs non-text contrast (1.4.11),
+     not just the decorative --void-line used for separators. */
+  border: 1px solid var(--void-line-strong);
+}
+
+.action-button.secondary:hover,
+.action-button.secondary:focus-visible {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+.action-button.secondary:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
 }
 
 .cancel-status {
@@ -216,6 +264,7 @@ main {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  margin-top: 12px;
 }
 
 .commitment-row {
@@ -225,17 +274,25 @@ main {
   gap: 12px;
   padding: 12px 14px;
   background: var(--void-raised);
-  border: 1px solid var(--void-line);
+  /* Outlines the interactive control itself, needing >= 3:1 non-text contrast (1.4.11) */
+  border: 1px solid var(--void-line-strong);
   border-radius: 8px;
   cursor: pointer;
   text-align: left;
   color: inherit;
   font: inherit;
   width: 100%;
+  transition: border-color 0.2s ease;
 }
 
-.commitment-row:hover {
-  border-color: var(--pine);
+.commitment-row:hover,
+.commitment-row:focus-visible {
+  border-color: var(--gold);
+}
+
+.commitment-row:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
 }
 
 .commitment-row .contract-id {
@@ -257,7 +314,7 @@ main {
 
 .address-chip-copy {
   background: transparent;
-  border: 1px solid var(--void-line);
+  border: 1px solid var(--void-line-strong);
   color: var(--bone-faint);
   border-radius: 4px;
   padding: 1px 6px;
@@ -265,11 +322,18 @@ main {
   font-size: 0.68rem;
   cursor: pointer;
   flex-shrink: 0;
+  transition: border-color 0.2s ease, color 0.2s ease;
 }
 
-.address-chip-copy:hover {
-  border-color: var(--pine);
+.address-chip-copy:hover,
+.address-chip-copy:focus-visible {
+  border-color: var(--gold);
   color: var(--bone);
+}
+
+.address-chip-copy:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
 }
 
 .badge {
@@ -357,6 +421,12 @@ main {
   -webkit-overflow-scrolling: touch;
 }
 
+.tranches-scroll:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 table.tranches {
   width: 100%;
   border-collapse: collapse;
@@ -371,12 +441,20 @@ table.tranches td {
   border-bottom: 1px solid var(--void-line);
 }
 
-table.tranches th {
+table.tranches thead th {
   color: var(--bone-faint);
   font-weight: 500;
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
+}
+
+table.tranches tbody th {
+  font-weight: normal;
+  color: inherit;
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--void-line);
 }
 
 .empty-state,
@@ -399,7 +477,7 @@ table.tranches th {
   margin-bottom: 20px;
 }
 
-.confirm-delivery-form h3 {
+.confirm-delivery-form h2 {
   margin: 0;
   font-family: var(--display);
   font-weight: 600;
@@ -420,12 +498,20 @@ table.tranches th {
 .confirm-delivery-form input,
 .confirm-delivery-form select {
   background: var(--void-raised);
-  border: 1px solid var(--void-line);
+  border: 1px solid var(--void-line-strong);
   color: var(--bone);
   font-family: var(--mono);
   font-size: 0.85rem;
   padding: 8px 10px;
   border-radius: 6px;
+  transition: border-color 0.2s ease;
+}
+
+.confirm-delivery-form input:focus-visible,
+.confirm-delivery-form select:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  border-color: var(--gold);
 }
 
 .confirm-delivery-form button {
@@ -440,6 +526,11 @@ table.tranches th {
   font-weight: 600;
   font-size: 0.85rem;
   cursor: pointer;
+}
+
+.confirm-delivery-form button:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
 }
 
 .confirm-delivery-form button:disabled {
@@ -469,17 +560,25 @@ table.tranches th {
 
 .print-receipt-button {
   background: transparent;
-  border: 1px solid var(--void-line);
+  border: 1px solid var(--void-line-strong);
   border-radius: 6px;
   color: var(--bone);
   cursor: pointer;
   font: inherit;
   font-size: 0.82rem;
   padding: 8px 12px;
+  transition: border-color 0.2s ease, color 0.2s ease;
 }
 
-.print-receipt-button:hover {
-  border-color: var(--pine);
+.print-receipt-button:hover,
+.print-receipt-button:focus-visible {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+.print-receipt-button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
 }
 
 @media print {
@@ -577,4 +676,116 @@ table.tranches th {
     display: inline-flex;
     align-items: center;
   }
+}
+
+/* Skip-to-content link (issue #9), same behaviour as site/'s: off-screen
+   until it receives keyboard focus, then the first thing on the page. */
+.skip-link {
+  position: absolute;
+  top: -100%;
+  left: 16px;
+  z-index: 100;
+  background: var(--gold);
+  color: var(--void);
+  font-weight: 600;
+  padding: 10px 18px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+.skip-link:focus-visible {
+  top: 16px;
+  outline-color: var(--bone);
+}
+
+/* <main> is only focusable so the skip link can move focus into it; a
+   ring around the whole page body would just be noise. */
+main:focus {
+  outline: none;
+}
+
+/* Dispute evidence timeline (issue #579). */
+.evidence {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--void-line);
+}
+
+.evidence h3 {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+}
+
+.evidence-note {
+  color: var(--bone-dim);
+  font-size: 0.85rem;
+  margin: 0 0 8px;
+}
+
+.evidence-timeline {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evidence-item {
+  padding: 8px 10px;
+  border: 1px solid var(--void-line);
+  border-left-width: 3px;
+  border-radius: 6px;
+}
+
+.evidence-item p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.evidence-chain {
+  border-left-style: double;
+}
+
+.evidence-superseded {
+  opacity: 0.7;
+}
+
+.evidence-superseded strong {
+  text-decoration: line-through;
+}
+
+.evidence-meta,
+.evidence-hash {
+  color: var(--bone-dim);
+  font-size: 0.8rem;
+}
+
+.evidence-form {
+  margin: 0 0 12px;
+  max-width: 520px;
+}
+
+.evidence-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--void-line);
+  border-radius: 6px;
+  padding: 10px;
+}
+
+.evidence-form textarea {
+  min-height: 60px;
+  font: inherit;
+}
+
+.evidence .link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
 }

@@ -4,6 +4,7 @@ import { Problem } from "./components/Problem";
 import { HowItWorks } from "./components/HowItWorks";
 import { WhyStellar } from "./components/WhyStellar";
 import { Status } from "./components/Status";
+import { ImpactStats } from "./components/ImpactStats";
 import { Partners } from "./components/Partners";
 import { Footer } from "./components/Footer";
 
@@ -24,6 +25,7 @@ function App() {
         <HowItWorks />
         <WhyStellar />
         <Status />
+        <ImpactStats />
         <Partners />
       </main>
       <Footer />

@@ -167,7 +167,10 @@ drifts from `src/server.ts`.
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/health` | Liveness check. |
+| GET | `/health` | Liveness and public status. Returns `ok` (database reachable), per-component `checks` (database, RPC provider health and latency without URLs, SMS configuration) and active `incidents`. RPC outages are reported but do not fail liveness. |
+| POST | `/invites` | Create a single-use cooperative invite link for a commitment draft (`draftId`, `buyerAddress`, optional `phoneNumber`, `ttlMs`). Returns `token`, `inviteUrl`, `expiresAt`, `smsSent`. **Limitations:** invites are held in memory (lost on restart) and no SMS provider is wired in yet, so `smsSent` is `false` until a sender is configured. |
+| GET | `/invites/:token` | Read an open invite. Returns 404 (unknown), 410 (expired or already used). |
+| POST | `/invites/:token/accept` | Accept an invite as a cooperative (`cooperativeAddress`). Single use. |
 | GET | `/version` | Build-time commit SHA and UTC build timestamp. Does not depend on Postgres. |
 | POST | `/commitments/deploy` | Deploys a fresh, uninitialized escrow contract instance. Deployer-paid, no party auth. |
 | POST | `/commitments/:contractId/tx/initialize` | Builds unsigned `initialize` XDR. Must be signed by the intended buyer. Address fields are validated (`StrKey`) before building. Optionally takes `oracleConfig` (PRD §16.3 oracle staleness bound — see below); omit or pass `null` for a plain deal that needs no conversion. |
@@ -192,6 +195,11 @@ drifts from `src/server.ts`.
 | GET | `/commitments/:contractId` | Live read straight from chain (source of truth), refreshes the cache as a side effect. Also applies any reputation consequence observed for a `Defaulted`/`Forfeited` commitment, idempotently via `standing_events`' UNIQUE `(contract_id, event_type)` — see above. |
 | GET | `/commitments` | Lists the Postgres-cached mirror — the only way to list commitments at all, since the chain has no such query. Paginated: `?limit=&offset=`, default page size 20, limit clamped to 100 (`DEFAULT_PAGE_SIZE`/`MAX_PAGE_SIZE` in `src/db/commitments.ts`); unusable values fall back to the defaults rather than erroring. Response is a bare array — clients treat a full page as "maybe more", not "done". Ordered `created_at DESC, id`, so pages partition the set with no skipped or duplicated rows across page edges. |
 | GET | `/parties/:address/standing` | A party's current reputation: strike count, whether they're barred, and why. Returns a clean default (not 404) for an address with no history. |
+| GET | `/commitments/:contractId/notifications` | Member SMS delivery counts per event (issue #7). Counts only, never a recipient, phone number or member hash. See "Member SMS notifications" below. |
+| GET | `/kyb/config` | Buyer KYB settings: `enforcement` (`off`/`enforce`), `trustedAnchors`, `validityDays`. See "Buyer KYB via anchor verification" below. |
+| POST | `/kyb/challenge` | `{account, anchorDomain}` → the trusted anchor's SEP-10 challenge, validated by this API before it is returned, for the buyer's wallet to sign. Rate limited. |
+| POST | `/kyb/verify` | `{account, anchorDomain, transaction}` (the signed challenge) → exchanges it with the anchor, reads SEP-12 `GET /customer`, records the status. Rate limited. |
+| GET | `/kyb/buyers/:address` | `{verified, current, latest}`: the verification in force (if any) and the most recent check of any outcome. |
 
 ### Shortfall/grade adjustment (PRD §7)
 
@@ -285,6 +293,68 @@ oracle, an asset the oracle doesn't quote, or a quote older than
 404 if the commitment's contract was never initialized), not a
 quietly-wrong number and not an opaque 500.
 
+**Public impact statistics** (`GET /stats`, `src/stats.ts`, issue #577):
+commitment counts by live on-chain status, per-token volume committed and
+settled, amounts paid to cooperatives by the contract's own figures, and
+the median observed time from delivery to settlement. Recomputed at most
+once a day, because a run reads every known commitment's state from
+chain. Concurrent requests share one recompute, and a failed recompute
+keeps serving the previous figures. Each response names its network.
+Payments to member farmers are `null` until SDP is integrated. The method
+for every figure is in [`../docs/impact-stats.md`](../docs/impact-stats.md);
+the public site's "By the numbers" section reads this route.
+`test/stats.test.ts` is network-free (pure functions plus the route with
+an injected loader).
+
+**Warehouse lot intake, binding and content-addressed evidence** (`src/lots.ts`,
+`src/lotRoutes.ts`, migration `019_lots_and_evidence_storage.sql`, issues
+#533, #534, #535): `POST /lots` records an intake lot (per-bag weights or a
+batch weight, moisture, grade and compressed photos) with a client
+`idempotencyKey`; replaying the same key returns the same lot, while a
+changed payload under the same key is a 409 conflict. `GET /lots` and
+`GET /lots/:lotId` read lots back, including for the QR scan-to-open flow.
+`POST /commitments/:contractId/tx/confirm-delivery` now accepts `lotId`: the
+lot must be unbound, match crop/grade/quantity, and is bound atomically to
+the commitment so one lot cannot be pledged twice. Evidence and lot photos
+are stored by SHA-256 in S3-compatible object storage when
+`EVIDENCE_S3_*` variables are set (the append-only `evidence_files` table is
+the local fallback). Uploads check type/size limits, run a virus scan, and
+strip EXIF location by default unless `retainExif: true` is sent. Downloads
+verify the stored hash on every read and reject tampered bytes; signed
+expiring download URLs come from
+`POST /commitments/:contractId/evidence/:evidenceId/download-url` and are
+limited to the commitment's parties and arbiters.
+
+**Dispute evidence and timeline** (`src/evidence.ts`, `src/evidenceRoutes.ts`,
+`src/db/evidence.ts`, migration `018_dispute_evidence.sql`, issue #579):
+while a commitment is `Disputed`, its parties submit notes, readings and
+files (`POST /commitments/:contractId/evidence`). Each is signed over its
+content's SHA-256 and can't be edited, only superseded; a trigger rejects
+`UPDATE` and `DELETE` on the tables. `GET .../evidence/timeline` merges
+observed chain events, intake records, the mediation thread and evidence.
+Its readers are the parties and the arbiter (named by the contract's
+`get_escalation_config`/`get_arbiter_config`, read via `getArbiters` in
+`src/stellar/client.ts`) with a ten-minute signed read, or the operator.
+See [`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+`test/evidence.test.ts` needs Postgres and fakes the chain at the module
+boundary. `test/lots.test.ts` covers offline intake idempotency and
+conflicts, lot-bound confirm-delivery, EXIF stripping, virus scanning and
+tampered-file detection.
+
+**Mediation thread** (`src/mediation.ts`, `src/mediationRoutes.ts`,
+`src/db/mediation.ts`, migration `017_mediation.sql`, issue #582): while
+a commitment is `Disputed`, `GET/POST /commitments/:contractId/mediation…`
+hold a per-dispute thread of messages and settlement offers. Every write
+is SEP-53-signed by the party. Accepting an offer stages `resolve_dispute`
+(resume) or `resolve_dispute_split(cooperative_bps)` (split) as a
+multi-party proposal through the same propose/sign/finalize machinery as
+the existing dispute routes. `GET .../tx/resolve-dispute/propose` now also
+returns an active `resolve_dispute_split` proposal. The flow, the exact
+signed text and what isn't built yet are in
+[`../docs/mediation.md`](../docs/mediation.md). `test/mediation.test.ts`
+needs Postgres (like `server.test.ts`) and fakes the chain at the module
+boundary.
+
 **`settle`'s payout math genuinely consumes this now.** PRD §4.2 names
 three different options for who bears FX risk between lock-in and
 settlement; option (b) — buyer tops up or is refunded at settlement —
@@ -336,6 +406,85 @@ other deadline-triggered function (`settle`, `expire_remainder_window`,
 detail, including a documented, deliberate limitation: freezing `status`
 doesn't pause any other deadline already ticking on the commitment.
 
+### Member SMS notifications (PRD §6/§13, issue #7)
+
+Farmers are SMS-only (no app), so allocated members are texted when
+their commitment reaches a point that matters to them, using the
+reviewed copy in `../docs/sms-templates.md` (English, Yoruba, Hausa,
+Igbo, selected by `SMS_LOCALE`). The six events: `advance_released`
+(once per tranche), `checkpoint_marked`, `delivery_confirmed`,
+`dispute_flagged` / `dispute_resolved` (numbered, since a commitment can
+be disputed more than once), and `settlement_complete`.
+
+- **Same shape as reputation.** It is observation-triggered from the
+  same two places (`GET /commitments/:id`, and submit's
+  `refreshContractId`), through one shared `observeCommitment` helper.
+  It has the same staleness caveat as the cache. Exactly-once comes from
+  `sms_events`' UNIQUE constraint, never from `previousStatus`
+  (migration `008_sms_notifications.sql`, `src/notifications.ts`).
+- **No backfill spam.** The first time the API ever sees a contract
+  that is already past `Draft`, the events it implies are recorded as
+  `suppressed` and not sent.
+- **Recipients and erasure.** Every allocated member whose phone number
+  is still on file. The outbox stores no phone numbers: each message
+  points at its `allocation_members` row and the number is read only at
+  send time. An NDPA erasure therefore also cancels any unsent message,
+  which is recorded as `skipped`. Numbers are normalized to Nigerian
+  international format, and unusable ones are skipped with a reason,
+  never guessed. Texting the cooperative lead is out of scope until #5
+  gives the API a cooperative-to-phone binding.
+- **Delivery.** Recording is awaited. Sending is started but not
+  awaited, so a slow gateway never slows a read or turns a successful
+  submission into an error. Messages are claimed before any network call
+  (two runs never send the same one). `sent` is terminal. Failures retry
+  on later observations, up to 5 attempts, then become `failed`.
+- **Gateway.** `SMS_PROVIDER=log` (the default) sends nothing and logs
+  each message with the number redacted to its last four digits.
+  `SMS_PROVIDER=termii` sends for real (PRD §17 names Termii for its
+  handling of Nigeria's DND registry, so `TERMII_CHANNEL` defaults to
+  `dnd`). It needs `TERMII_API_KEY` and `TERMII_SENDER_ID`, and the API refuses to boot without them rather
+  than silently falling back to logging. **Not yet verified against a
+  live Termii key:** check delivery on MTN/Airtel/Glo/9mobile, `dnd`
+  channel approval for the sender ID, and UCS-2 billing of the accented
+  copy before first real use (see `src/sms/provider.ts`).
+
+### Buyer KYB via anchor verification (PRD §4.5, issue #11)
+
+HarvestLock runs no KYB of its own. The PRD requires buyers to have
+"existing anchor SEP-12 verification", so the proof is a **trusted,
+licensed anchor's own SEP-12 record** for the buyer's Stellar account,
+read by this API directly. Getting it uses the same "build unsigned →
+party's wallet signs → API submits" shape as every write here, applied
+to SEP-10:
+
+1. `POST /kyb/challenge`: the API fetches the anchor's SEP-10 challenge
+   and validates it (anchor `SIGNING_KEY` signature, home domain,
+   web-auth domain, and sequence 0, so it can never be submitted) before
+   returning it. A buyer is never asked to sign anything else.
+2. The buyer signs it in their own wallet (`buyer-app`'s "Business
+   verification" step).
+3. `POST /kyb/verify`: the API exchanges the signed challenge for the
+   anchor's JWT itself, immediately calls SEP-12 `GET /customer` with
+   it, records the status in `buyer_verifications` (migration
+   `009_buyer_verifications.sql`, append-only), and discards the token.
+   The API never accepts a token from a client, which is why it does
+   not need the anchor's JWT signing secret to trust the result.
+
+`ACCEPTED` counts for `KYB_VALIDITY_DAYS` (default 182, the PRD's "buyers
+every six months"). Only anchors still in `KYB_TRUSTED_ANCHORS` count, so
+de-listing an anchor stops its past verdicts counting without rewriting
+history. The allowlist is checked before any outbound request, so these
+routes cannot be used to fetch arbitrary hosts.
+
+**Enforcement is off by default** (`KYB_ENFORCEMENT=off`): verification
+is available and recorded but never required, so testnet and dev work
+keep running with a bare wallet. With `KYB_ENFORCEMENT=enforce`, an
+unverified buyer gets a 403 from `tx/initialize`, and so does an
+unverified `newBuyer` on both `tx/reassign-buyer` routes (PRD §4.8: the
+position transfers only "to another KYB-verified buyer"). The API
+refuses to boot with `enforce` and no trusted anchor. For testnet,
+`testanchor.stellar.org` (SDF's reference anchor) implements SEP-1/10/12.
+
 ## CORS
 
 The API does not reflect arbitrary browser `Origin` headers. Set
@@ -348,78 +497,11 @@ development can opt in with an origin such as `http://localhost:5173`.
 CORS only controls whether browsers expose responses to scripts. It is not
 authentication or a substitute for the contract's signature checks.
 
-## Rate limiting — and what a 429 actually looks like (for frontends/backoff)
+## Rate limiting and audit
 
-Every route is rate-limited globally, per client IP: **100 requests per
-rolling minute** (`@fastify/rate-limit`, registered in `src/server.ts`;
-skipped under `NODE_ENV=test` so test suites' rapid-fire requests don't
-trip it). This section documents the *observed* wire behavior — verified
-by running the server and bursting past the limit with `curl`, not read
-off the plugin's docs — because three frontends poll this API and need to
-back off correctly instead of hammering it.
+Run migration 014 and configure a private random AUDIT_HMAC_KEY (at least 32 characters) before starting the API. Keep it stable across instances. Mutation records contain keyed digests of identity and request, route templates, validated contract IDs, status and timestamp. Appends happen after response. Monitor audit append failures, since a failed append cannot undo a submitted transaction. See [nightly maintenance and receipts](../docs/runbooks/member-access.md).
 
-The 100/minute value is an explicit initial budget for the current
-transaction flow. A single-signer transaction normally spends two API
-requests: build the unsigned XDR, then submit the wallet-signed XDR;
-wallet signing itself is local. A staged three-party transaction spends
-at most four: propose, collect two other parties' signatures, then submit.
-That leaves capacity for up to 25 staged transactions per minute before
-polling. Each active proposal's 10-second waiting-state poll costs six
-requests per minute, so the theoretical ceiling is lower when several
-flows are waiting at once. All callers sharing one egress IP (for example,
-users behind the same NAT) share this budget. This is a starting abuse
-control setting, not a measured production capacity claim; review it
-against pilot traffic before launch, and use a shared limiter store if
-multiple API instances need a coordinated per-IP limit.
-
-**Yes, a 429 carries `Retry-After`.** A request past the limit gets:
-
-```
-HTTP/1.1 429 Too Many Requests
-x-ratelimit-limit: 100
-x-ratelimit-remaining: 0
-x-ratelimit-reset: 60
-retry-after: 60
-content-type: application/json; charset=utf-8
-
-{"statusCode":429,"error":"Too Many Requests","message":"Rate limit exceeded, retry in 1 minute"}
-```
-
-What a client should key off:
-
-- **`retry-after`** — whole **seconds remaining in the current window**,
-  recomputed per response and observed counting down in real time (e.g.
-  8, then 3 five seconds later). It is not a fixed constant and not a
-  "cooldown from now" — it's time until this client's window resets, so
-  sleep that long and then retry. Once the window expires, the very next
-  request succeeds with a fresh budget (observed: 200 with
-  `x-ratelimit-remaining: 99` immediately after expiry).
-- **`x-ratelimit-remaining` / `x-ratelimit-reset`** — also present on
-  *successful* responses (`x-ratelimit-remaining` counts down from 99),
-  so a well-behaved client can throttle proactively *before* ever
-  hitting a 429 rather than discovering the limit the hard way.
-- **The 429 body** is the same `{statusCode, error, message}` shape as
-  every other error in this API (see `setErrorHandler` in
-  `src/server.ts`) — no special-casing needed on the parse path.
-- **The limit is per client IP, shared across all routes** — it is not
-  per endpoint and not per frontend. Budget for transaction requests
-  and 10-second proposal polls together; multiple frontends from the
-  same NAT'd egress IP share one budget. Don't retry a 429 immediately or on a fixed
-  short interval — wait the advertised `retry-after` (jitter optional
-  but harmless).
-
-One historical footnote worth knowing, since it's why this section
-exists: the limiter registration in `src/server.ts` used **not** to be
-awaited, and `@fastify/rate-limit` attaches itself via an `onRoute`
-hook, which Fastify only fires for routes defined *after* the plugin
-body runs — an un-awaited `app.register()` defers that body until boot,
-i.e. after every route was already defined. The practical result was
-that the limiter silently never engaged on any route: bursts well past
-100 requests produced no 429 and not a single `x-ratelimit-*` header.
-Registration is now awaited (`await app.register(rateLimit, ...)`), and
-`test/server.test.ts` carries a regression test that builds an instance
-with the limiter enabled and asserts the 429 + `retry-after` behavior
-above, so this can't quietly break again.
+Postgres shares fixed windows across replicas. Set positive integer requests per minute with LIMIT_READS (100), LIMIT_SIMULATE (30, including other writes), LIMIT_SUBMIT (20) and LIMIT_OTP (5). Deploy and KYB retain route overrides. The key uses a server-verified session.userId if installed before the limiter, otherwise req.ip. Never populate it from client headers. This API currently uses the IP fallback by default. On HTTP 429 wait Retry-After seconds. Count structured rate_limit_hits_total warning events by group across instances. The count field is process-local.
 
 ## Contract rejections — 409 with a structured `contractError`
 
@@ -855,8 +937,19 @@ which the live end-to-end test caught as a failed assertion, not a crash.
 ## What's not built yet
 
 - The voucher/SDP pieces mentioned above — nothing exists for these yet.
+  See [`../docs/sdp-integration-plan.md`](../docs/sdp-integration-plan.md)
+  (issue #4) for the decided integration shape and its prerequisites.
+- SMS to the cooperative lead (members only today, see "Member SMS
+  notifications"), per-member SMS language (one deployment-wide
+  `SMS_LOCALE` today), and a live-key verification of the Termii path.
+- Buyer KYB is anchor-SEP-12 only. The rest of the PRD's Tier 2 buyer
+  checks (CAC, principal officers, sanctions screening on every
+  transaction above a threshold) are not built here.
 - Auth/sessions for the frontends — out of scope for MVP per PRD, but the
-  data model shouldn't assume a single user (see `TASKS.md`).
+  data model shouldn't assume a single user (see `TASKS.md`). The model is
+  now decided on paper in
+  [`../docs/identity-session-model.md`](../docs/identity-session-model.md)
+  (issue #5); it is not implemented.
 - No endpoint refreshes the Postgres cache for a contract nobody has
   called `GET /commitments/:contractId` on recently — there's no
   background poller yet, so the list view can go stale for commitments no
@@ -873,3 +966,85 @@ which the live end-to-end test caught as a failed assertion, not a crash.
   of real usage.
 See `../TASKS.md` for the full, current backlog and `../HANDOFF.md` for
 project-wide state.
+
+## Tracing
+
+OpenTelemetry traces across Fastify, Soroban RPC (`stellar.simulate`,
+`stellar.submit` → `stellar.poll`, a span per RPC call, retries and
+failover as events), outbound HTTP and Postgres (issue #587). It is off
+unless an exporter is configured, e.g. `OTEL_EXPORTER_OTLP_ENDPOINT`;
+`src/instrument.ts` is loaded with `node --import` by `npm start`. While
+on, logs carry `trace_id`, and responses carry `x-trace-id` (and
+`traceId` in error bodies). Local Jaeger steps are in
+[`../docs/tracing.md`](../docs/tracing.md).
+
+## Background jobs
+
+Payouts, reconciliation and nightly maintenance run as durable jobs in
+Postgres (`src/jobs/`, migration `022_jobs.sql`, issue #588), claimed by a
+separate worker process (`npm run worker`; `harvestlock-worker` in
+`render.yaml`). A job interrupted by a deploy or crash is retried once its
+lease expires. Failures back off exponentially, and a job out of attempts
+is kept as dead for the operator: `GET /v1/admin/jobs`,
+`GET /v1/admin/jobs/summary` and `POST /v1/admin/jobs/:id/retry` (operator key).
+See [`../docs/job-queue.md`](../docs/job-queue.md). `test/jobs.test.ts`
+needs Postgres.
+
+## Member payouts
+
+`SDP_MODE` is `off`, `sandbox` or `live` (see `.env.example`). `live` implements
+the typed SDP client in `src/sdp/client.ts` (#517): auth (API key or operator
+login), disbursement create/instructions/start, receiver polling, retries with
+idempotency keys derived from commitment/member hash/tranche, and typed errors.
+
+| Route | Who |
+|---|---|
+| `GET /commitments/:contractId/payouts` | cooperative, operator |
+| `POST /commitments/:contractId/payouts` `{tranche, amount}` | operator |
+| `POST /commitments/:contractId/payout-batches/:batchId/approve` | cooperative (one SEP-53 signature) |
+| `POST /payouts/:payoutId/phone` `{phoneNumber}` | cooperative, operator |
+| `POST /payouts/:payoutId/resend` | cooperative, operator |
+| `POST /payouts/:payoutId/cash` and `/return` `{reason}` | cooperative, operator |
+| `GET /commitments/:contractId/reconciliation` | cooperative, operator |
+| `GET /payouts/claim/:token` and `POST .../choice` `{choice}` | public bearer token (returns no phone/hash) |
+| `POST /webhooks/sdp` | SDP HMAC signature + timestamp window |
+
+On a `Settled` commitment, `observeCommitment` creates one remainder batch with
+largest-remainder member payouts whose sum equals the cooperative payout (#518).
+Replays find the existing batch. The worker sends nothing until the cooperative
+approves the batch with its signature.
+
+`POST /webhooks/sdp` verifies `X-SDP-Signature: sha256=<HMAC-SHA256(secret,
+timestamp + "." + rawBody)>` and a ±5 minute `X-SDP-Timestamp` window, stores
+each event id once for replay protection, ignores stale/out-of-order events,
+and rejects unknown payment ids with 404 (#519).
+
+Every new payout gets a random claim token in `payout_invites` (#520). The
+public claim routes return amount, tranche and source commitment, never a phone
+number or member hash, and record one `cash_out` or `keep` choice.
+
+The operator sends `x-operator-key`. A cooperative (a `G...` account) signs
+`HarvestLock:payouts:<contractId>:<ms timestamp>` with SEP-53 and sends
+`x-timestamp` and `x-signature`.
+
+Two jobs do the work. The background worker (`npm run worker`, the
+`harvestlock-worker` service in `render.yaml`, [`../docs/job-queue.md`](../docs/job-queue.md))
+schedules both while `SDP_MODE` isn't `off`. Each can also be run by hand:
+
+- `payouts.run`, or `npm run payouts -- run` (every `PAYOUTS_EVERY_MINUTES`,
+  default 5): send, poll, retry after 1 h, 6 h and 24 h, remind unclaimed
+  members every 2 days, escalate.
+- `payouts.reconcile`, or `npm run payouts -- reconcile` (daily): compare chain,
+  provider and records, and store a report. Any mismatch logs an `ALERT` line;
+  by hand the command also exits non-zero. A commitment whose reconciliation
+  couldn't run fails the job, so the queue retries it with backoff.
+
+Payout states: `pending`, `paid`, `failed`, `unclaimed`, `reissued`, `returned`,
+`paid_cash`. Every move is written to `payout_transitions`. Escalation flags the
+payout on the board and logs it; no message is sent to the lead. The reminder SMS
+is English only and has not had the translation review the other templates had.
+
+**Still not done:** no live SDP call has been run against a real tenant from
+this repo (tests use a recorded/fake SDP transport); TIRM screening is still
+required before any real payout; the claim page copy has English, Hausa, Yoruba
+and Igbo drafts that still need native-speaker review.

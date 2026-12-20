@@ -28,12 +28,16 @@ echo "==> building coop-pwa"
 echo "==> building warehouse-app"
 (cd warehouse-app && npm ci && npm run build)
 
+echo "==> building docs-portal"
+(cd docs-portal && npm ci && npm run build)
+
 echo "==> assembling combined output in ./gh-pages-dist"
 rm -rf gh-pages-dist
 mkdir -p gh-pages-dist
 cp -r buyer-app/dist gh-pages-dist/buyer
 cp -r coop-pwa/dist gh-pages-dist/coop
 cp -r warehouse-app/dist gh-pages-dist/warehouse
+cp -r docs-portal/dist gh-pages-dist/docs
 
 # landing/index.html's three dashboard links are absolute root paths
 # (/buyer/, /coop/, /warehouse/) since it was built for Vercel's domain

@@ -55,7 +55,19 @@ npm run preview   # serve the production build locally
 npm test          # Vitest + jsdom (src/**/*.test.ts); CI runs it too
 ```
 
-`.env` really is optional — `VITE_API_URL` is its only knob, and
+**Impact statistics** (`src/components/ImpactStats.tsx`,
+`src/hooks/useImpactStats.ts`, issue #577): a "By the numbers" section
+reading the API's `GET /stats` (commitment counts, per-token volume,
+amounts paid to cooperatives, median time from delivery to payout), with
+Testnet and Mainnet in separate columns. `VITE_API_URL` feeds Testnet and
+the optional `VITE_MAINNET_API_URL` feeds Mainnet; a response reporting
+the other network is shown as unavailable. The API recomputes the figures
+daily; every figure links to its method in
+[`../docs/impact-stats.md`](../docs/impact-stats.md). Payments to member
+farmers show "Not tracked yet" until the SDP payout integration exists.
+Hidden entirely when neither URL is set.
+
+`.env` really is optional — `VITE_API_URL` is its main knob, and
 `src/hooks/useLiveStatus.ts` is deliberately silent when it's unset: the
 Status section's live badge just never renders, with no error and no
 stuck spinner. That silence becomes a trap once you *do* set it:

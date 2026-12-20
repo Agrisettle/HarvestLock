@@ -1,11 +1,13 @@
 import "dotenv/config";
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pool } from "../src/db/pool.js";
 import {
   stageAllocationMembers,
   recordAllocationMembers,
   getAllocationMembers,
   eraseAllocationMember,
+  verifyUssdPin,
 } from "../src/db/allocationMembers.js";
 
 /**
@@ -90,5 +92,46 @@ describe("db/allocationMembers", () => {
   it("eraseAllocationMember returns false for a hash that was never recorded", async () => {
     const found = await eraseAllocationMember("0".repeat(64));
     expect(found).toBe(false);
+  });
+
+  it("stageAllocationMembers generates a distinct 4-digit PIN per member, and recordAllocationMembers hashes it (#547)", async () => {
+    const contractId = fakeContractId();
+    const staged = stageAllocationMembers([
+      { phoneNumber: "+2348012345678", shareBps: 5_000 },
+      { phoneNumber: "+2348098765432", shareBps: 5_000 },
+    ]);
+    expect(staged[0]!.pin).toMatch(/^\d{4}$/);
+    expect(staged[0]!.pinHash).not.toBe(staged[1]!.pinHash);
+
+    const recorded = await recordAllocationMembers(contractId, staged);
+    expect(recorded.map((r) => r.pin).sort()).toEqual([staged[0]!.pin, staged[1]!.pin].sort());
+
+    const { rows } = await pool.query<{ ussd_pin_hash: string; ussd_pin_salt: string }>(
+      "SELECT ussd_pin_hash, ussd_pin_salt FROM allocation_members WHERE contract_id = $1 ORDER BY created_at",
+      [contractId],
+    );
+    expect(rows).toHaveLength(2);
+    // The plaintext PIN itself is never stored -- only its salted hash.
+    for (const row of rows) {
+      expect(row.ussd_pin_hash).not.toBe(staged[0]!.pin);
+      expect(row.ussd_pin_hash).not.toBe(staged[1]!.pin);
+    }
+    expect(verifyUssdPin(rows[0]!.ussd_pin_hash, rows[0]!.ussd_pin_salt, staged[0]!.pin)).toBe(true);
+    expect(verifyUssdPin(rows[0]!.ussd_pin_hash, rows[0]!.ussd_pin_salt, "0000")).toBe(false);
+    expect(verifyUssdPin(null, null, staged[0]!.pin)).toBe(false);
+  });
+
+  it("eraseAllocationMember also nulls the USSD PIN hash/salt", async () => {
+    const contractId = fakeContractId();
+    const [staged] = stageAllocationMembers([{ phoneNumber: "+2348012345678", shareBps: 10_000 }]);
+    await recordAllocationMembers(contractId, [staged!]);
+    await eraseAllocationMember(staged!.memberHash);
+
+    const { rows } = await pool.query<{ ussd_pin_hash: string | null; ussd_pin_salt: string | null }>(
+      "SELECT ussd_pin_hash, ussd_pin_salt FROM allocation_members WHERE member_hash = $1",
+      [staged!.memberHash],
+    );
+    expect(rows[0]!.ussd_pin_hash).toBeNull();
+    expect(rows[0]!.ussd_pin_salt).toBeNull();
   });
 });

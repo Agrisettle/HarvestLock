@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
+import { allActions, noActions } from "../testActions";
 import type { CommitmentDetail } from "../api";
 import * as wallet from "../wallet";
 
@@ -72,15 +73,15 @@ beforeEach(() => {
 describe("ReassignBuyerSection", () => {
   it("renders nothing when no wallet is connected", () => {
     const { container } = render(
-      <ReassignBuyerSection commitment={baseCommitment} contractId="CXXX" walletAddress={null} onReassigned={vi.fn()} />,
+      <ReassignBuyerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={null} onReassigned={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("renders nothing once the commitment is Delivered -- past reassign_buyer()'s reachable range", () => {
+  it("renders nothing when the API disallows the action once Delivered -- past reassign_buyer()'s reachable range", () => {
     const delivered = { ...baseCommitment, status: "Delivered" };
     const { container } = render(
-      <ReassignBuyerSection commitment={delivered} contractId="CXXX" walletAddress={baseCommitment.buyer} onReassigned={vi.fn()} />,
+      <ReassignBuyerSection actions={noActions()} commitment={delivered} contractId="CXXX" walletAddress={baseCommitment.buyer} onReassigned={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -88,7 +89,7 @@ describe("ReassignBuyerSection", () => {
   it("renders nothing for a connected wallet that's neither the current buyer nor a pending signer", () => {
     fetchMock.mockResolvedValue(jsonResponse({ proposal: null }));
     const { container } = render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress="GSOMEONE_UNRELATEDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
@@ -117,7 +118,7 @@ describe("ReassignBuyerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <ReassignBuyerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} onReassigned={vi.fn()} />,
+      <ReassignBuyerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} onReassigned={vi.fn()} />,
     );
 
     const input = await screen.findByLabelText("Reassign to a new buyer");
@@ -125,6 +126,10 @@ describe("ReassignBuyerSection", () => {
     await user.click(screen.getByRole("button", { name: "Propose reassignment" }));
 
     expect(await screen.findByText(/waiting for the cooperative and the new buyer to approve/i)).toBeInTheDocument();
+    // The form (and the button that had focus) unmounts when the proposal
+    // appears -- `role="status"` is what announces the new state to a
+    // screen-reader user instead of leaving it silent.
+    expect(screen.getByRole("status")).toHaveTextContent(/waiting for the cooperative and the new buyer to approve/i);
     // Both the initial poll (GET) and the propose call (POST) hit the same
     // URL -- distinguish by method, not just the path.
     const proposeCall = fetchMock.mock.calls.find(
@@ -132,6 +137,28 @@ describe("ReassignBuyerSection", () => {
     );
     expect(proposeCall).toBeDefined();
     expect(String(proposeCall?.[1]?.body)).toContain(newBuyer);
+  });
+
+  it("tabs from the labeled address input to the propose button", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null }));
+
+    const user = userEvent.setup();
+    render(
+      <ReassignBuyerSection actions={allActions()}
+        commitment={baseCommitment}
+        contractId="CXXX"
+        walletAddress={baseCommitment.buyer}
+        onReassigned={vi.fn()}
+      />,
+    );
+
+    const input = await screen.findByLabelText("Reassign to a new buyer");
+    await user.tab();
+    expect(input).toHaveFocus();
+
+    await user.type(input, newBuyer);
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Propose reassignment" })).toHaveFocus();
   });
 
   it("shows an approve button for a pending signer, and approving signs via signAuthEntry then waits for the other signer", async () => {
@@ -160,7 +187,7 @@ describe("ReassignBuyerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -189,6 +216,7 @@ describe("ReassignBuyerSection", () => {
       ready_xdr: "READY_XDR",
     };
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: readyProposal })); // initial poll
+    fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "FRESH_READY_XDR" })); // refresh-ready
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "abc" })); // submitTx
 
     vi.mocked(wallet.signTransactionXdr).mockResolvedValueOnce("SIGNED_READY_XDR");
@@ -196,7 +224,7 @@ describe("ReassignBuyerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.buyer}
@@ -208,7 +236,7 @@ describe("ReassignBuyerSection", () => {
     await user.click(finalizeButton);
 
     await waitFor(() => expect(onReassigned).toHaveBeenCalled());
-    expect(wallet.signTransactionXdr).toHaveBeenCalledWith("READY_XDR", baseCommitment.buyer);
+    expect(wallet.signTransactionXdr).toHaveBeenCalledWith("FRESH_READY_XDR", baseCommitment.buyer);
     const submitCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/transactions/submit"));
     expect(submitCall).toBeDefined();
     expect(String(submitCall?.[1]?.body)).toContain("prop-1"); // completeProposalId included
@@ -229,7 +257,7 @@ describe("ReassignBuyerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -240,6 +268,6 @@ describe("ReassignBuyerSection", () => {
     const approveButton = await screen.findByRole("button", { name: "Approve reassignment" });
     await user.click(approveButton);
 
-    expect(await screen.findByText("User declined to sign")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("User declined to sign");
   });
 });

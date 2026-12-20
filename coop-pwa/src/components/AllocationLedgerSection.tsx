@@ -1,24 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AllocationMember, CommitmentDetail as CommitmentDetailType } from "../api";
 import { buildSetAllocationTx, getAllocationLedger, submitTx } from "../api";
 import { useI18n } from "../i18n";
 import { signTransactionXdr } from "../wallet";
-
-// Mirrors lib.rs's set_allocation() guard: cooperative-gated, and only
-// reachable before lock() moves the commitment out of Draft (PRD §4.8) —
-// same reasoning as CommitmentDetail's canClaim check, avoiding an action
-// the contract would just reject.
-const SETTABLE_STATUSES = new Set(["Draft"]);
+import type { AvailableActions } from "../availableActions";
 
 interface MemberRow {
   phoneNumber: string;
   // Kept as a string while editing, same convention as
   // CreateCommitmentForm's numeric text inputs.
   shareBps: string;
+  payoutAddress: string;
 }
 
 function emptyRow(): MemberRow {
-  return { phoneNumber: "", shareBps: "" };
+  return { phoneNumber: "", shareBps: "", payoutAddress: "" };
 }
 
 /**
@@ -36,13 +32,15 @@ function emptyRow(): MemberRow {
  * exists; only the *form* to create one is cooperative-and-pre-lock gated.
  */
 export function AllocationLedgerSection({
-  commitment,
   contractId,
   walletAddress,
+  actions,
 }: {
-  commitment: CommitmentDetailType;
+  /** Kept so callers pass the same props as the other sections; what the wallet may do comes from `actions`. */
+  commitment?: CommitmentDetailType;
   contractId: string;
   walletAddress: string | null;
+  actions: AvailableActions | null;
 }) {
   const { t, intlLocale } = useI18n();
   const [members, setMembers] = useState<AllocationMember[] | null>(null);
@@ -51,9 +49,11 @@ export function AllocationLedgerSection({
   const [rows, setRows] = useState<MemberRow[]>([emptyRow()]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const phoneInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const removeButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const focusAfterRowsChange = useRef<{ kind: "phone" | "remove"; index: number } | null>(null);
 
-  const settable = SETTABLE_STATUSES.has(commitment.status);
-  const isCooperative = walletAddress !== null && walletAddress === commitment.cooperative;
+  const canSetAllocation = actions?.set_allocation.allowed ?? false;
   const percentFormatter = useMemo(
     () =>
       new Intl.NumberFormat(intlLocale, {
@@ -84,6 +84,17 @@ export function AllocationLedgerSection({
     refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    const target = focusAfterRowsChange.current;
+    if (!target) return;
+    focusAfterRowsChange.current = null;
+    if (target.kind === "phone") {
+      phoneInputRefs.current[target.index]?.focus();
+    } else {
+      removeButtonRefs.current[target.index]?.focus();
+    }
+  }, [rows]);
+
   if (loading) {
     return (
       <div className="allocation-section">
@@ -106,18 +117,28 @@ export function AllocationLedgerSection({
   }
 
   function addRow() {
+    focusAfterRowsChange.current = { kind: "phone", index: rows.length };
     setRows((prev) => [...prev, emptyRow()]);
   }
 
   function removeRow(i: number) {
-    setRows((prev) => (prev.length === 1 ? prev : prev.filter((_, idx) => idx !== i)));
+    if (rows.length === 1) return;
+    const remainingRows = rows.length - 1;
+    const nextIndex = Math.min(i, remainingRows - 1);
+    focusAfterRowsChange.current =
+      remainingRows === 1 ? { kind: "phone", index: 0 } : { kind: "remove", index: nextIndex };
+    setRows((prev) => prev.filter((_, idx) => idx !== i));
   }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!walletAddress) return;
 
-    const parsed = rows.map((r) => ({ phoneNumber: r.phoneNumber.trim(), shareBps: Number(r.shareBps) }));
+    const parsed = rows.map((r) => ({
+      phoneNumber: r.phoneNumber.trim(),
+      shareBps: Number(r.shareBps),
+      ...(r.payoutAddress.trim() ? { payoutAddress: r.payoutAddress.trim() } : {}),
+    }));
     // Mirrors server.ts's set-allocation validation exactly -- same
     // "fail fast client-side, the API is what actually enforces it"
     // convention as every other form in this project.
@@ -150,7 +171,7 @@ export function AllocationLedgerSection({
 
   return (
     <div className="allocation-section">
-      {error && <div className="error-banner">{error}</div>}
+      {error && <div className="error-banner" role="alert">{error}</div>}
 
       {!hasLedger && <p className="empty-state">{t("allocation.empty")}</p>}
 
@@ -161,6 +182,7 @@ export function AllocationLedgerSection({
             <tr>
               <th>{t("allocation.memberHash")}</th>
               <th>{t("allocation.share")}</th>
+              <th>{t("allocation.payoutRoute")}</th>
             </tr>
           </thead>
           <tbody>
@@ -168,18 +190,32 @@ export function AllocationLedgerSection({
               <tr key={m.memberHash}>
                 <td className="allocation-hash">{`${m.memberHash.slice(0, 12)}…`}</td>
                 <td>{t("common.percent", { value: percentFormatter.format(m.shareBps / 100) })}</td>
+                <td>
+                  {m.payoutAddress ? (
+                    <span className="route-verified">
+                      {t("allocation.routeVerified", {
+                        address: `${m.payoutAddress.slice(0, 4)}…${m.payoutAddress.slice(-4)}`,
+                      })}
+                    </span>
+                  ) : (
+                    <span className="route-missing">{t("allocation.routeMissing")}</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
 
-      {!hasLedger && isCooperative && settable && (
+      {!hasLedger && canSetAllocation && (
         <form className="allocation-form" onSubmit={handleSubmit}>
-          <h4>{t("allocation.formHeading")}</h4>
+          <h2>{t("allocation.formHeading")}</h2>
           {rows.map((row, i) => (
             <div className="allocation-row" key={i}>
               <input
+                ref={(element) => {
+                  phoneInputRefs.current[i] = element;
+                }}
                 aria-label={t("allocation.memberPhoneLabel", { number: i + 1 })}
                 value={row.phoneNumber}
                 onChange={(e) => updateRow(i, { phoneNumber: e.target.value })}
@@ -192,7 +228,17 @@ export function AllocationLedgerSection({
                 placeholder={t("allocation.sharePlaceholder")}
                 inputMode="numeric"
               />
+              <input
+                aria-label={t("allocation.memberPayoutRouteLabel", { number: i + 1 })}
+                value={row.payoutAddress}
+                onChange={(e) => updateRow(i, { payoutAddress: e.target.value })}
+                placeholder={t("allocation.payoutPlaceholder")}
+                spellCheck={false}
+              />
               <button
+                ref={(element) => {
+                  removeButtonRefs.current[i] = element;
+                }}
                 type="button"
                 className="action-button secondary"
                 onClick={() => removeRow(i)}

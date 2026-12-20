@@ -42,6 +42,9 @@ export async function upsertCommitment(contractId: string, c: Commitment): Promi
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // FOR UPDATE cannot lock a missing row. Serialize the initial cache
+    // fill too, so only one refresher reports a new commitment.
+    await client.query("SELECT pg_advisory_xact_lock(641, hashtext($1))", [contractId]);
 
     const { rows: existing } = await client.query<CommitmentRow>(
       "SELECT * FROM commitments WHERE contract_id = $1 FOR UPDATE",
