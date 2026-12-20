@@ -1673,7 +1673,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
     try {
       const token = await createFeed(party);
       const base = (process.env.PUBLIC_API_URL ?? "").replace(/\/$/, "");
-      return reply.code(201).send({ token, url: `${base}/calendar/${token}.ics` });
+      return reply.code(201).send({ token, url: `${base}/v1/calendar/${token}.ics` });
     } catch (err) {
       if (err instanceof FeedLimitError) throw new BadRequestError(err.message);
       throw err;
