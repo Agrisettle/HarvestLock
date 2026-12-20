@@ -107,6 +107,7 @@ import { createObjectStore, type ObjectStore } from "./objectStore.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
 import { appealsRoutes } from "./appealsRoutes.js";
 import { profileRoutes } from "./profileRoutes.js";
+import { agreementRoutes, type AgreementRouteOptions } from "./agreement/routes.js";
 import { jobRoutes } from "./jobs/routes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
@@ -521,6 +522,8 @@ export interface BuildServerOptions {
   objectStore?: ObjectStore;
   /** Pins the arbiter routes' clock, in unix seconds (tests). */
   arbiterNowSecs?: () => number;
+  /** Overrides how the agreement routes read a commitment's terms (tests); production reads live via get_commitment/get_oracle_config. */
+  agreementFetchTerms?: AgreementRouteOptions["fetchTerms"];
 
 }
 
@@ -1878,6 +1881,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
   // Appeals process for reputation strikes (issue #570): src/appealsRoutes.ts.
   await app.register(appealsRoutes);
+  // Signed agreement PDF generation and verification (issue #556): src/agreement/routes.ts.
+  await app.register(agreementRoutes, { fetchTerms: options.agreementFetchTerms });
   // Public reputation profiles (#569) and their verifiable-credential export (#571): src/profileRoutes.ts.
   await app.register(profileRoutes);
 
