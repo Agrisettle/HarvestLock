@@ -1,3 +1,4 @@
+import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
@@ -100,6 +101,12 @@ export function getCommitment(contractId: string): Promise<CommitmentDetail> {
   return get<CommitmentDetail>(`/commitments/${encodeURIComponent(contractId)}`);
 }
 
+export function getAvailableActions(contractId: string, party: string): Promise<AvailableActionsResponse> {
+  return get<AvailableActionsResponse>(
+    `/commitments/${encodeURIComponent(contractId)}/available-actions?party=${encodeURIComponent(party)}`,
+  );
+}
+
 /**
  * Postgres-cached list — the only way to enumerate commitments, since the
  * chain has no such query. Pass `{ limit, offset }` to fetch one page of
@@ -127,6 +134,36 @@ export function buildFlagDisputeTx(contractId: string, flagger: string, sourcePu
 /** Deploys a fresh, uninitialized escrow contract instance. Deployer-paid — no party signature needed for this step. */
 export function deployCommitment(): Promise<{ contractId: string }> {
   return post<{ contractId: string }>("/commitments/deploy", {});
+}
+
+/** Mirrors api/src/exposureLimits.ts's ExposureBreach (#555). */
+export interface ExposureBreach {
+  scopeType: "cooperative" | "region" | "crop";
+  scopeValue: string;
+  mode: "warn" | "block";
+  limitAmount: string;
+  currentAmount: string;
+  projectedAmount: string;
+}
+
+/** Checks a prospective commitment against any configured concentration limits before the buyer signs. */
+export function checkExposure(input: {
+  cooperativeAddress: string;
+  region?: string;
+  crop?: string;
+  amount: string;
+}): Promise<{ breaches: ExposureBreach[]; blocked: boolean }> {
+  return post<{ breaches: ExposureBreach[]; blocked: boolean }>("/exposure-limits/check", input);
+}
+
+/** Records a commitment's amount toward future exposure checks, once its initialize transaction has actually been submitted. */
+export function recordExposure(input: {
+  cooperativeAddress: string;
+  region?: string;
+  crop?: string;
+  amount: string;
+}): Promise<unknown> {
+  return post("/exposure-limits/record", input);
 }
 
 export interface InitializeFields {

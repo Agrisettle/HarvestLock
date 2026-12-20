@@ -2,17 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { MultisigProposal, CommitmentDetail as CommitmentDetailType } from "../api";
 import { getReassignBuyerProposal, proposeReassignBuyer, refreshReadyProposalXdr, signMultisigProposal, submitTx } from "../api";
 import { useI18n } from "../i18n";
+import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
-
-/** Mirrors lib.rs's reassign_buyer() reachable-state range — same as cancel()'s, Draft through ReadyForDelivery. */
-const REASSIGNABLE_STATUSES = new Set([
-  "Draft",
-  "Locked",
-  "Advance1Released",
-  "CheckpointPassed",
-  "Advance2Released",
-  "ReadyForDelivery",
-]);
 
 /**
  * The staged multi-party `reassign_buyer` UX (api/HANDOFF.md) — same
@@ -38,11 +29,13 @@ const REASSIGNABLE_STATUSES = new Set([
  */
 export function ReassignBuyerSection({
   commitment,
+  actions,
   contractId,
   walletAddress,
   onReassigned,
 }: {
   commitment: CommitmentDetailType;
+  actions: AvailableActions | null;
   contractId: string;
   walletAddress: string | null;
   onReassigned: () => void;
@@ -54,7 +47,7 @@ export function ReassignBuyerSection({
   const [error, setError] = useState<string | null>(null);
   const [justApproved, setJustApproved] = useState(false);
 
-  const reassignable = REASSIGNABLE_STATUSES.has(commitment.status);
+  const reassignable = actions?.reassign_buyer.allowed ?? false;
 
   const refresh = useCallback(() => {
     if (!reassignable) {

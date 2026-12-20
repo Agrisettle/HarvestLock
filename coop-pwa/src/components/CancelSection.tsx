@@ -2,17 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { MultisigProposal, CommitmentDetail as CommitmentDetailType } from "../api";
 import { getCancelProposal, proposeCancel, refreshReadyProposalXdr, signMultisigProposal, submitTx } from "../api";
 import { useI18n } from "../i18n";
+import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
-
-/** Mirrors lib.rs's cancel() reachable-state range — Draft through ReadyForDelivery, never after Delivered. */
-const CANCELLABLE_STATUSES = new Set([
-  "Draft",
-  "Locked",
-  "Advance1Released",
-  "CheckpointPassed",
-  "Advance2Released",
-  "ReadyForDelivery",
-]);
 
 /**
  * The staged multi-party `cancel` UX (api/HANDOFF.md): either party
@@ -29,11 +20,13 @@ const CANCELLABLE_STATUSES = new Set([
  */
 export function CancelSection({
   commitment,
+  actions,
   contractId,
   walletAddress,
   onCancelled,
 }: {
   commitment: CommitmentDetailType;
+  actions: AvailableActions | null;
   contractId: string;
   walletAddress: string | null;
   onCancelled: () => void;
@@ -43,7 +36,7 @@ export function CancelSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cancellable = CANCELLABLE_STATUSES.has(commitment.status);
+  const cancellable = actions?.cancel.allowed ?? false;
 
   const refresh = useCallback(() => {
     if (!cancellable) {
