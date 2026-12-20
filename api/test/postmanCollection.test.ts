@@ -16,7 +16,7 @@ const serverSource = readFileSync(join(apiDir, "src/server.ts"), "utf8");
 // Route plugins registered from server.ts (src/mediationRoutes.ts, #582;
 // src/evidenceRoutes.ts, #579; src/jobs/routes.ts, #588) are scanned too, so their
 // requests count as real routes.
-const routeSources = [serverSource, ...["src/mediationRoutes.ts", "src/evidenceRoutes.ts", "src/jobs/routes.ts"].map((f) => readFileSync(join(apiDir, f), "utf8"))].join(
+const routeSources = [serverSource, ...["src/mediationRoutes.ts", "src/evidenceRoutes.ts", "src/jobs/routes.ts", "src/lotRoutes.ts"].map((f) => readFileSync(join(apiDir, f), "utf8"))].join(
   "\n",
 );
 

@@ -101,6 +101,9 @@ import {
 import { mediationRoutes } from "./mediationRoutes.js";
 import { evidenceRoutes } from "./evidenceRoutes.js";
 import { monitoringRoutes } from "./monitoringRoutes.js";
+import { lotRoutes } from "./lotRoutes.js";
+import { bindLotForDelivery, getLot } from "./lots.js";
+import { createObjectStore, type ObjectStore } from "./objectStore.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
 import { appealsRoutes } from "./appealsRoutes.js";
 import { profileRoutes } from "./profileRoutes.js";
@@ -507,8 +510,11 @@ export interface BuildServerOptions {
   kybDeps?: KybDeps;
   /** Overrides how `GET /stats` computes its figures (tests); production reads Postgres and the chain. */
   statsLoader?: () => Promise<ImpactStats>;
+  /** Content-addressed object storage for evidence and lot photos (#535); tests inject one. */
+  objectStore?: ObjectStore;
   /** Pins the arbiter routes' clock, in unix seconds (tests). */
   arbiterNowSecs?: () => number;
+
 }
 
 /** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
@@ -1104,25 +1110,78 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // staging needed, unlike cancel/reassign_buyer.
   app.post<{
     Params: { contractId: string };
-    Body: { deliveredQuantity: number; gradeIndex: number; sourcePublicKey: string };
+    Body: {
+      deliveredQuantity?: number;
+      gradeIndex?: number;
+      lotId?: string;
+      crop?: string;
+      sourcePublicKey: string;
+    };
   }>("/commitments/:contractId/tx/confirm-delivery", async (req, reply) => {
     const { contractId } = req.params;
     requireValidContractId(contractId);
-    const { deliveredQuantity, gradeIndex } = req.body;
-    if (!Number.isInteger(deliveredQuantity) || deliveredQuantity < 0) {
-      throw new BadRequestError(`deliveredQuantity must be a non-negative integer, got ${deliveredQuantity}`);
+    const body = req.body ?? ({} as typeof req.body);
+    let deliveredQuantity = body.deliveredQuantity;
+    let gradeIndex = body.gradeIndex;
+
+    if (body.lotId !== undefined && body.lotId !== null) {
+      if (typeof body.lotId !== "string" || body.lotId.trim() === "") {
+        throw new BadRequestError("lotId must be a non-empty string");
+      }
+      const lot = await getLot(body.lotId.trim());
+      if (!lot) throw new NotFoundError(`lot ${body.lotId} was not found`);
+      if (lot.boundContractId && lot.boundContractId !== contractId) {
+        throw new HttpError(
+          409,
+          `lot ${lot.id} is already bound to commitment ${lot.boundContractId}; one lot cannot be pledged twice`,
+        );
+      }
+      if (lot.contractId && lot.contractId !== contractId) {
+        throw new HttpError(409, `lot ${lot.id} belongs to commitment ${lot.contractId}, not ${contractId}`);
+      }
+      if (deliveredQuantity === undefined) deliveredQuantity = lot.weightKg;
+      if (gradeIndex === undefined) gradeIndex = lot.gradeIndex;
+      if (typeof deliveredQuantity !== "number" || !Number.isInteger(deliveredQuantity) || deliveredQuantity < 0) {
+        throw new BadRequestError(`deliveredQuantity must be a non-negative integer, got ${deliveredQuantity}`);
+      }
+      if (typeof gradeIndex !== "number" || !Number.isInteger(gradeIndex) || gradeIndex < 0) {
+        throw new BadRequestError(`gradeIndex must be a non-negative integer, got ${gradeIndex}`);
+      }
+      if (Math.abs(lot.weightKg - deliveredQuantity) > 0.001) {
+        throw new HttpError(
+          409,
+          `deliveredQuantity ${deliveredQuantity} does not match lot ${lot.id} weight ${lot.weightKg} kg`,
+        );
+      }
+      if (lot.gradeIndex !== gradeIndex) {
+        throw new HttpError(409, `gradeIndex ${gradeIndex} does not match lot ${lot.id} grade ${lot.gradeIndex}`);
+      }
+    } else {
+      if (typeof deliveredQuantity !== "number" || !Number.isInteger(deliveredQuantity) || deliveredQuantity < 0) {
+        throw new BadRequestError(`deliveredQuantity must be a non-negative integer, got ${deliveredQuantity}`);
+      }
+      if (typeof gradeIndex !== "number" || !Number.isInteger(gradeIndex) || gradeIndex < 0) {
+        throw new BadRequestError(`gradeIndex must be a non-negative integer, got ${gradeIndex}`);
+      }
     }
-    if (!Number.isInteger(gradeIndex) || gradeIndex < 0) {
-      throw new BadRequestError(`gradeIndex must be a non-negative integer, got ${gradeIndex}`);
-    }
-    requireValidPublicKey(req.body.sourcePublicKey, "sourcePublicKey");
+    requireValidPublicKey(body.sourcePublicKey, "sourcePublicKey");
 
     const unsignedXdr = await buildInvokeTransaction({
       contractId,
       method: "confirm_delivery",
-      sourcePublicKey: req.body.sourcePublicKey,
-      args: [nativeToScVal(deliveredQuantity, { type: "u32" }), nativeToScVal(gradeIndex, { type: "u32" })],
+      sourcePublicKey: body.sourcePublicKey,
+      args: [
+        nativeToScVal(deliveredQuantity, { type: "u32" }),
+        nativeToScVal(gradeIndex, { type: "u32" }),
+      ],
     });
+    if (body.lotId !== undefined && body.lotId !== null) {
+      await bindLotForDelivery(String(body.lotId).trim(), contractId, {
+        crop: body.crop,
+        gradeIndex,
+        weightKg: deliveredQuantity,
+      });
+    }
     return { xdr: unsignedXdr };
   });
 
@@ -1634,7 +1693,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
 
   // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
-  await app.register(evidenceRoutes, {});
+  const objectStore = options.objectStore ?? createObjectStore();
+  await app.register(evidenceRoutes, { objectStore });
+  // Warehouse lot intake and lookup: src/lotRoutes.ts (#533, #534, #536).
+  await app.register(lotRoutes, { objectStore });
   // Arbiter console (issue #580): docs/arbiter-console.md.
   await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
   // Appeals process for reputation strikes (issue #570): src/appealsRoutes.ts.
@@ -1646,6 +1708,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(monitoringRoutes, {});
   // The background job queue's operator view (issue #588): src/jobs/routes.ts.
   await app.register(jobRoutes);
+
 
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);

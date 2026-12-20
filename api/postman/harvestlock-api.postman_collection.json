@@ -2234,91 +2234,6 @@
       ]
     },
     {
-      "name": "Invites",
-      "item": [
-        {
-          "name": "Create invite",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"draftId\": \"draft-1\",\n  \"buyerAddress\": \"{{buyerAddress}}\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/invites",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "invites"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Get invite",
-          "request": {
-            "method": "GET",
-            "url": {
-              "raw": "{{baseUrl}}/invites/:token",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "invites",
-                ":token"
-              ],
-              "variable": [
-                {
-                  "key": "token",
-                  "value": ""
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Accept invite",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"cooperativeAddress\": \"{{coopAddress}}\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/invites/:token/accept",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "invites",
-                ":token",
-                "accept"
-              ],
-              "variable": [
-                {
-                  "key": "token",
-                  "value": ""
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
       "name": "Cooperative invites",
       "description": "Invite a cooperative to a commitment draft by link or SMS (issues #641-#643 follow-up).",
       "item": [
@@ -2847,6 +2762,184 @@
           }
         }
       ]
+    },
+    {
+      "name": "Create an intake lot",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/lots",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "lots"
+          ]
+        },
+        "description": "Offline intake sync endpoint (#533); replaying the same idempotencyKey returns the same lot.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"idempotencyKey\": \"intake-example-0001\",\n  \"crop\": \"Maize\",\n  \"gradeIndex\": 0,\n  \"moisturePct\": 13.5,\n  \"bagWeightsKg\": [\n    50,\n    50,\n    50\n  ],\n  \"photos\": []\n}"
+        }
+      }
+    },
+    {
+      "name": "List intake lots",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/lots",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "lots"
+          ]
+        },
+        "description": "Lists recorded lots; filter with ?contractId=&warehouseAddress=&unbound=true&crop=."
+      }
+    },
+    {
+      "name": "Get an intake lot",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/lots/{{lotId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "lots",
+            "{{lotId}}"
+          ]
+        },
+        "description": "Reads one lot by lot ID, used by the QR scan-to-open flow (#536)."
+      }
+    },
+    {
+      "name": "Issue an evidence download URL",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/commitments/{{contractId}}/evidence/{{evidenceId}}/download-url",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "commitments",
+            "{{contractId}}",
+            "evidence",
+            "{{evidenceId}}",
+            "download-url"
+          ]
+        },
+        "description": "Returns a signed URL that expires after five minutes (#535).",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      }
+    },
+    {
+      "name": "Create an invite",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/invites",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "invites"
+          ]
+        },
+        "description": "Create a single-use cooperative invite link.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"draftId\": \"draft-1\",\n  \"buyerAddress\": \"{{buyer}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Read an open invite",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/invites/{{inviteToken}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "invites",
+            "{{inviteToken}}"
+          ]
+        },
+        "description": "Read an invite before accepting it."
+      }
+    },
+    {
+      "name": "Accept an invite",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/invites/{{inviteToken}}/accept",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "invites",
+            "{{inviteToken}}",
+            "accept"
+          ]
+        },
+        "description": "Accept an invite as a cooperative.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cooperativeAddress\": \"{{cooperative}}\"\n}"
+        }
+      }
     }
   ],
   "variable": [

@@ -135,7 +135,7 @@ describe("tracing (issue #587)", () => {
     });
 
     it("puts the request's trace id in the error body and the x-trace-id header", async () => {
-      const res = await app.inject({ method: "GET", url: "/commitments/not-a-contract/oracle-config" });
+      const res = await app.inject({ method: "GET", url: "/v1/commitments/not-a-contract/oracle-config" });
       expect(res.statusCode).toBeGreaterThanOrEqual(400);
       const traceId = res.headers["x-trace-id"];
       expect(traceId).toMatch(/^[0-9a-f]{32}$/);

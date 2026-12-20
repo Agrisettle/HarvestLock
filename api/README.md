@@ -306,6 +306,25 @@ the public site's "By the numbers" section reads this route.
 `test/stats.test.ts` is network-free (pure functions plus the route with
 an injected loader).
 
+**Warehouse lot intake, binding and content-addressed evidence** (`src/lots.ts`,
+`src/lotRoutes.ts`, migration `019_lots_and_evidence_storage.sql`, issues
+#533, #534, #535): `POST /lots` records an intake lot (per-bag weights or a
+batch weight, moisture, grade and compressed photos) with a client
+`idempotencyKey`; replaying the same key returns the same lot, while a
+changed payload under the same key is a 409 conflict. `GET /lots` and
+`GET /lots/:lotId` read lots back, including for the QR scan-to-open flow.
+`POST /commitments/:contractId/tx/confirm-delivery` now accepts `lotId`: the
+lot must be unbound, match crop/grade/quantity, and is bound atomically to
+the commitment so one lot cannot be pledged twice. Evidence and lot photos
+are stored by SHA-256 in S3-compatible object storage when
+`EVIDENCE_S3_*` variables are set (the append-only `evidence_files` table is
+the local fallback). Uploads check type/size limits, run a virus scan, and
+strip EXIF location by default unless `retainExif: true` is sent. Downloads
+verify the stored hash on every read and reject tampered bytes; signed
+expiring download URLs come from
+`POST /commitments/:contractId/evidence/:evidenceId/download-url` and are
+limited to the commitment's parties and arbiters.
+
 **Dispute evidence and timeline** (`src/evidence.ts`, `src/evidenceRoutes.ts`,
 `src/db/evidence.ts`, migration `018_dispute_evidence.sql`, issue #579):
 while a commitment is `Disputed`, its parties submit notes, readings and
@@ -318,7 +337,9 @@ Its readers are the parties and the arbiter (named by the contract's
 `src/stellar/client.ts`) with a ten-minute signed read, or the operator.
 See [`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
 `test/evidence.test.ts` needs Postgres and fakes the chain at the module
-boundary.
+boundary. `test/lots.test.ts` covers offline intake idempotency and
+conflicts, lot-bound confirm-delivery, EXIF stripping, virus scanning and
+tampered-file detection.
 
 **Mediation thread** (`src/mediation.ts`, `src/mediationRoutes.ts`,
 `src/db/mediation.ts`, migration `017_mediation.sql`, issue #582): while

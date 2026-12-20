@@ -129,6 +129,23 @@ matters (empty, error, pending, ready). `color-contrast` is disabled
 because jsdom can't compute it; contrast stays a manual and Lighthouse
 check (#145, #152).
 
+**Offline lot intake, lot-bound delivery, tickets and scanning (#533–#536)**:
+
+- **Offline intake** (`src/components/IntakeForm.tsx`,
+  `src/components/IntakePanel.tsx`, `src/offlineIntake.ts`): captures per-bag
+  weights or a batch weight, moisture, grade and compressed photos, queues
+  each intake in IndexedDB under a generated idempotency key, and syncs
+  later. A 409 is shown as a conflict instead of dropping the queued item.
+- **Lot-bound confirm delivery** (`ConfirmDeliveryForm.tsx`): when a ready
+  commitment has intake lots, the operator picks one and the quantity and
+  grade appear read-only from that lot. The API binds the lot to the
+  commitment so it cannot be pledged twice.
+- **Printable QR tickets** (`src/ticket.ts`, `LotTicketPanel.tsx`): A6 and
+  58 mm thermal PDFs with a QR code, lot id, crop, grade and weight.
+- **Scan-to-open route** (`src/components/ScannerPage.tsx`,
+  `src/scanner.ts`): camera scanning (phone camera, `jsQR`) opens the lot at
+  `#/lot/<id>`; manual entry is a fallback.
+
 **Dispute timeline** (`src/components/EvidenceTimeline.tsx`, `src/evidence.ts`,
 issue #579): in the dispute section while a commitment is `Disputed`.
 After one wallet signature (good for ten minutes), the party sees chain
