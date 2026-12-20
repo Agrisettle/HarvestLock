@@ -10,6 +10,8 @@ import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
 import { registerAdminRoutes } from "./admin/routes.js";
+import { PostgresFeatureFlagStore } from "./featureFlags.js";
+import { registerFeatureFlagRoutes } from "./featureFlagRoutes.js";
 import { StrKey, Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   clearReadCache,
@@ -1914,7 +1916,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
     { prefix: "/v1" },
   );
 
-  registerAdminRoutes(app);
+  const featureFlagStore = new PostgresFeatureFlagStore(pool);
+  registerFeatureFlagRoutes(app, featureFlagStore);
+  registerAdminRoutes(app, { featureFlagStore });
 
   app.addHook("onClose", async () => {
     await pool.end();
