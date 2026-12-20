@@ -1,8 +1,12 @@
+import type { AvailableActions } from "../availableActions";
+import { actionsOf, useAvailableActions } from "../availableActions";
+import { ActionReasons } from "./ActionReasons";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
+import { PublicRulings } from "./PublicRulings";
 import { FxEstimateSection } from "./FxEstimateSection";
 import { Rung2ConsentSection } from "./Rung2ConsentSection";
 import { SettlementExplainer } from "./SettlementExplainer";
@@ -51,17 +55,13 @@ function pendingSummary(c: CommitmentDetailType): string {
 export type PrimaryAction = "lock" | "settle" | null;
 
 /**
- * What top-level action (if any) makes sense to offer right now. `lock`
- * is buyer-auth-gated in lib.rs, so it only shows for the connected
- * wallet that actually *is* the buyer. `settle` has no require_auth() at
- * all — genuinely permissionless, anyone can trigger it once delivery is
- * confirmed — so it's offered to any connected wallet, not just the
- * buyer, matching the contract's real authorization model rather than
- * assuming everything needs to be buyer-gated.
+ * Which top-level button to offer, taken from the API's answer (issue #607)
+ * instead of re-deriving it from status and wallet here. With no answer
+ * (no wallet connected, still loading, or the check failed) nothing shows.
  */
-export function primaryAction(commitment: CommitmentDetailType, walletAddress: string | null): PrimaryAction {
-  if (commitment.status === "Draft" && walletAddress === commitment.buyer) return "lock";
-  if (commitment.status === "Delivered" && walletAddress !== null) return "settle";
+export function primaryAction(actions: AvailableActions | null): PrimaryAction {
+  if (actions?.lock.allowed) return "lock";
+  if (actions?.settle.allowed) return "settle";
   return null;
 }
 
@@ -86,7 +86,9 @@ export function CommitmentDetail({
   onReassigned: () => void;
   onDisputeChanged: () => void;
 }) {
-  const action = primaryAction(commitment, walletAddress);
+  const actionsState = useAvailableActions(contractId, walletAddress, commitment);
+  const actions = actionsOf(actionsState);
+  const action = primaryAction(actions);
 
   return (
     <div className="card">
@@ -98,6 +100,7 @@ export function CommitmentDetail({
       <p className="pending-summary" role="status" aria-live="polite">{pendingSummary(commitment)}</p>
 
       {actionError && <div className="error-banner" role="alert">{actionError}</div>}
+      <ActionReasons state={actionsState} names={["lock", "settle", "cancel", "reassign_buyer", "flag_dispute"]} />
 
       {action && (
         <button
@@ -117,19 +120,22 @@ export function CommitmentDetail({
         </button>
       )}
 
-      <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} onCancelled={onCancelled} />
+      <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} onCancelled={onCancelled} />
       <ReassignBuyerSection
         commitment={commitment}
         contractId={contractId}
         walletAddress={walletAddress}
+        actions={actions}
         onReassigned={onReassigned}
       />
       <DisputeSection
         commitment={commitment}
         contractId={contractId}
         walletAddress={walletAddress}
+        actions={actions}
         onDisputeChanged={onDisputeChanged}
       />
+      <PublicRulings contractId={contractId} />
       <Rung2ConsentSection
         commitment={commitment}
         contractId={contractId}

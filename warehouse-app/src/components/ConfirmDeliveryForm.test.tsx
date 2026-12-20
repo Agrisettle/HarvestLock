@@ -302,3 +302,83 @@ describe("ConfirmDeliveryForm color contrast & ARIA labeling (Issue #100)", () =
     expect(contrastRatio(gold, voidRaised)).toBeGreaterThanOrEqual(3.0);
   });
 });
+
+describe("ConfirmDeliveryForm lot binding (#534)", () => {
+  const lots = [
+    {
+      id: "LOT-A",
+      lotId: "LOT-A",
+      crop: "Maize",
+      gradeIndex: 1,
+      weightKg: 900,
+      moisturePct: 13,
+      bagCount: 18,
+      bagWeightsKg: [],
+      warehouseAddress: null,
+      contractId: null,
+      boundContractId: null,
+      photoHashes: [],
+      photos: [],
+      createdAt: "2026-12-19T00:00:00.000Z",
+    },
+    {
+      id: "LOT-B",
+      lotId: "LOT-B",
+      crop: "Maize",
+      gradeIndex: 0,
+      weightKg: 1000,
+      moisturePct: 12,
+      bagCount: 20,
+      bagWeightsKg: [],
+      warehouseAddress: null,
+      contractId: null,
+      boundContractId: null,
+      photoHashes: [],
+      photos: [],
+      createdAt: "2026-12-19T00:00:00.000Z",
+    },
+  ];
+
+  it("pre-fills quantity and grade read-only from the selected intake lot", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <ConfirmDeliveryForm
+        contractedQuantity={1000}
+        gradePriceBps={GRADE_PRICE_BPS}
+        onSubmit={onSubmit}
+        submitting={false}
+        submitError={null}
+        lots={lots}
+      />,
+    );
+    expect(screen.getByLabelText("Delivered quantity")).toHaveValue(900);
+    expect(screen.getByLabelText("Delivered quantity")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Grade")).toBeDisabled();
+    expect(screen.getByLabelText("Grade")).toHaveValue("1");
+
+    await user.selectOptions(screen.getByLabelText("Intake lot"), "LOT-B");
+    expect(screen.getByLabelText("Delivered quantity")).toHaveValue(1000);
+    expect(screen.getByLabelText("Grade")).toHaveValue("0");
+
+    await user.selectOptions(screen.getByLabelText("Intake lot"), "LOT-A");
+    await user.click(screen.getByRole("button", { name: "Confirm delivery" }));
+    expect(onSubmit).toHaveBeenCalledWith(900, 1, "LOT-A");
+    await expectNoA11yViolations(container);
+  });
+
+  it("says so and disables submit when no intake lot exists", () => {
+    render(
+      <ConfirmDeliveryForm
+        contractedQuantity={1000}
+        gradePriceBps={GRADE_PRICE_BPS}
+        onSubmit={vi.fn()}
+        submitting={false}
+        submitError={null}
+        lots={[]}
+      />,
+    );
+    expect(screen.getByText(/No recorded intake lots/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm delivery" })).toBeDisabled();
+  });
+});

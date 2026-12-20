@@ -13,6 +13,12 @@ import { fileURLToPath } from "node:url";
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const serverSource = readFileSync(join(apiDir, "src/server.ts"), "utf8");
+// Route plugins registered from server.ts (src/mediationRoutes.ts, #582;
+// src/evidenceRoutes.ts, #579; src/jobs/routes.ts, #588) are scanned too, so their
+// requests count as real routes.
+const routeSources = [serverSource, ...["src/mediationRoutes.ts", "src/evidenceRoutes.ts", "src/jobs/routes.ts", "src/lotRoutes.ts"].map((f) => readFileSync(join(apiDir, f), "utf8"))].join(
+  "\n",
+);
 
 interface CollectionItem {
   name: string;
@@ -35,7 +41,7 @@ const requests = flatten(collection.item).map((item) => ({
 }));
 
 const routes = [
-  ...serverSource.matchAll(/app\.(get|post|put|patch|delete)(?:<(?:[^<>]|<[^<>]*>)*>)?\(\s*"([^"]+)"/g),
+  ...routeSources.matchAll(/app\.(get|post|put|patch|delete)(?:<(?:[^<>]|<[^<>]*>)*>)?\(\s*"([^"]+)"/g),
 ].map(([, method = "", path = ""]) => ({
   method: method.toUpperCase(),
   segments: path.split("/").filter(Boolean),

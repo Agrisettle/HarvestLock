@@ -1,3 +1,4 @@
+import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
@@ -148,6 +149,12 @@ export function getCommitment(contractId: string): Promise<CommitmentDetail> {
   return get<CommitmentDetail>(`/commitments/${encodeURIComponent(contractId)}`);
 }
 
+export function getAvailableActions(contractId: string, party: string): Promise<AvailableActionsResponse> {
+  return get<AvailableActionsResponse>(
+    `/commitments/${encodeURIComponent(contractId)}/available-actions?party=${encodeURIComponent(party)}`,
+  );
+}
+
 /** Postgres-cached list — the only way to enumerate commitments, since the chain has no such query. */
 export function listCommitments(page?: { limit: number; offset: number }): Promise<CommitmentSummary[]> {
   const query = page ? `?limit=${page.limit}&offset=${page.offset}` : "";
@@ -170,12 +177,79 @@ export function buildConfirmDeliveryTx(
   deliveredQuantity: number,
   gradeIndex: number,
   sourcePublicKey: string,
+  lotId?: string,
 ): Promise<{ xdr: string }> {
   return post<{ xdr: string }>(`/commitments/${encodeURIComponent(contractId)}/tx/confirm-delivery`, {
     deliveredQuantity,
     gradeIndex,
     sourcePublicKey,
+    ...(lotId ? { lotId } : {}),
   }, { retry: true });
+}
+
+/** Mirrors api/src/lots.ts's SerializedLot. */
+export interface Lot {
+  id: string;
+  lotId: string;
+  crop: string;
+  gradeIndex: number;
+  weightKg: number;
+  moisturePct: number | null;
+  bagCount: number;
+  bagWeightsKg: number[];
+  warehouseAddress: string | null;
+  contractId: string | null;
+  boundContractId: string | null;
+  photoHashes: string[];
+  photos: Array<{
+    sha256: string;
+    fileName: string;
+    mediaType: string;
+    sizeBytes: number;
+    exifStripped: boolean;
+  }>;
+  createdAt: string;
+}
+
+export interface LotIntakeRequest {
+  idempotencyKey: string;
+  lotId?: string;
+  crop: string;
+  gradeIndex: number;
+  moisturePct?: number | null;
+  bagWeightsKg?: number[];
+  batchWeightKg?: number;
+  bagCount?: number;
+  weightKg?: number;
+  warehouseAddress?: string | null;
+  contractId?: string | null;
+  photos?: Array<{ fileName: string; mediaType: string; contentBase64: string; retainExif?: boolean }>;
+}
+
+/** Creates one intake lot; replaying the same idempotencyKey returns the same lot. */
+export function createLot(intake: LotIntakeRequest): Promise<Lot> {
+  return post<Lot>("/v1/lots", intake);
+}
+
+/** Lists recorded lots, optionally filtered by commitment or warehouse. */
+export function listLots(filters: {
+  contractId?: string;
+  warehouseAddress?: string;
+  unbound?: boolean;
+  crop?: string;
+} = {}): Promise<Lot[]> {
+  const params = new URLSearchParams();
+  if (filters.contractId) params.set("contractId", filters.contractId);
+  if (filters.warehouseAddress) params.set("warehouseAddress", filters.warehouseAddress);
+  if (filters.unbound) params.set("unbound", "true");
+  if (filters.crop) params.set("crop", filters.crop);
+  const query = params.toString();
+  return get<Lot[]>(`/v1/lots${query ? `?${query}` : ""}`);
+}
+
+/** Reads one lot by its lot ID (used by the QR scan-to-open flow). */
+export function getLot(lotId: string): Promise<Lot> {
+  return get<Lot>(`/v1/lots/${encodeURIComponent(lotId)}`);
 }
 
 /** Builds unsigned `flag_dispute` XDR. `flagger` must be the commitment's buyer, cooperative, or warehouse operator (enforced on-chain) — single-signer, so unlike resolve_dispute this needs no multi-party staging. */

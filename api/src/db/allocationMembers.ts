@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { pool } from "./pool.js";
 
 /**
@@ -18,6 +18,15 @@ export interface StagedAllocationMember {
   salt: string;
   /** Hex-encoded HMAC-SHA256(salt, phoneNumber) — what actually goes on-chain. */
   memberHash: string;
+  /**
+   * Issue #547/#551: a fresh 4-digit USSD PIN, in the clear only here and
+   * in the one entitlement SMS that carries it (notifications.ts). Never
+   * persisted in plaintext -- recordAllocationMembers stores only its
+   * salted hash.
+   */
+  pin: string;
+  pinSalt: string;
+  pinHash: string;
 }
 
 export interface AllocationMemberRow {
@@ -28,6 +37,18 @@ export interface AllocationMemberRow {
   payout_address: string | null;
   created_at: string;
   erased_at: string | null;
+}
+
+export interface RecordedAllocationMember {
+  id: string;
+  shareBps: number;
+  phoneNumber: string;
+  /** Plaintext PIN, carried through only so the caller can put it in the entitlement SMS. */
+  pin: string;
+}
+
+function hashPin(salt: string, pin: string): string {
+  return createHmac("sha256", Buffer.from(salt, "hex")).update(pin).digest("hex");
 }
 
 /**
@@ -47,29 +68,55 @@ export function stageAllocationMembers(
     const salt = randomBytes(32).toString("hex");
     const memberHash = createHmac("sha256", Buffer.from(salt, "hex")).update(m.phoneNumber).digest("hex");
     const payoutAddress = typeof m.payoutAddress === "string" && m.payoutAddress.trim() ? m.payoutAddress.trim() : null;
-    return { phoneNumber: m.phoneNumber, shareBps: m.shareBps, payoutAddress, salt, memberHash };
+    const pin = String(randomInt(0, 10_000)).padStart(4, "0");
+    const pinSalt = randomBytes(32).toString("hex");
+    const pinHash = hashPin(pinSalt, pin);
+    return { phoneNumber: m.phoneNumber, shareBps: m.shareBps, payoutAddress, salt, memberHash, pin, pinSalt, pinHash };
   });
 }
 
-/** Persists the phone-number mapping once the on-chain `set_allocation` call has actually succeeded. */
-export async function recordAllocationMembers(contractId: string, members: StagedAllocationMember[]): Promise<void> {
+/**
+ * Persists the phone-number mapping once the on-chain `set_allocation`
+ * call has actually succeeded. Returns each member's generated id,
+ * share and plaintext PIN so the caller (server.ts) can queue the
+ * `allocation_recorded` SMS -- the only place that PIN is ever sent.
+ */
+export async function recordAllocationMembers(
+  contractId: string,
+  members: StagedAllocationMember[],
+): Promise<RecordedAllocationMember[]> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const out: RecordedAllocationMember[] = [];
     for (const m of members) {
-      await client.query(
-        `INSERT INTO allocation_members (contract_id, phone_number, share_bps, payout_address, salt, member_hash)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [contractId, m.phoneNumber, m.shareBps, m.payoutAddress ?? null, m.salt, m.memberHash],
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO allocation_members (contract_id, phone_number, share_bps, payout_address, salt, member_hash, ussd_pin_hash, ussd_pin_salt)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id`,
+        [contractId, m.phoneNumber, m.shareBps, m.payoutAddress ?? null, m.salt, m.memberHash, m.pinHash, m.pinSalt],
       );
+      out.push({ id: rows[0]!.id, shareBps: m.shareBps, phoneNumber: m.phoneNumber, pin: m.pin });
     }
     await client.query("COMMIT");
+    return out;
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;
   } finally {
     client.release();
   }
+}
+
+/**
+ * Verifies a USSD-entered PIN against the stored hash. Null `pinHash`/
+ * `pinSalt` (never set, or erased) always fails closed.
+ */
+export function verifyUssdPin(pinHash: string | null, pinSalt: string | null, candidate: string): boolean {
+  if (!pinHash || !pinSalt) return false;
+  const expected = Buffer.from(hashPin(pinSalt, candidate), "hex");
+  const given = Buffer.from(pinHash, "hex");
+  return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
 /**
@@ -97,7 +144,9 @@ export async function getAllocationMembers(contractId: string): Promise<Allocati
 export async function eraseAllocationMember(memberHash: string): Promise<boolean> {
   const { rowCount } = await pool.query(
     `UPDATE allocation_members
-     SET phone_number = NULL, erased_at = COALESCE(erased_at, now())
+     SET phone_number = NULL, payout_phone = NULL, salt = NULL,
+         ussd_pin_hash = NULL, ussd_pin_salt = NULL,
+         erased_at = COALESCE(erased_at, now())
      WHERE member_hash = $1`,
     [memberHash],
   );

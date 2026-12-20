@@ -1,9 +1,11 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import type { CommitmentDetail, CommitmentSummary } from "./api";
 import * as wallet from "./wallet";
+import type { ActionName } from "./availableActions";
+import { withAvailableActions } from "./testActions";
 
 // Mocked at the module boundary -- see buyer-app/coop-pwa's identical
 // App.test.tsx comment for why (no real Freighter extension exists in
@@ -74,11 +76,14 @@ function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 500) {
   } as Response;
 }
 
-let fetchMock: ReturnType<typeof vi.fn>;
+// What the API would say the connected wallet may do; tests override it.
+let allowedActions: ActionName[] = [];
+let fetchMock: Mock<typeof fetch>;
 
 beforeEach(() => {
-  fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  allowedActions = ["mark_checkpoint"];
+  fetchMock = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", withAvailableActions(fetchMock, () => allowedActions));
   vi.mocked(wallet.connectWallet).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
 });
@@ -101,7 +106,7 @@ describe("App", () => {
     const listPromise = new Promise<Response>((res) => {
       resolveList = res;
     });
-    fetchMock.mockResolvedValue(listPromise);
+    fetchMock.mockReturnValue(listPromise);
     render(<App />);
 
     expect(screen.getByText("Loading commitments…")).toBeInTheDocument();
@@ -131,9 +136,12 @@ describe("App", () => {
   it("loads detail when a cached row is clicked", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse([summary]));
     fetchMock.mockResolvedValueOnce(jsonResponse(detail));
+    vi.mocked(wallet.connectWallet).mockResolvedValueOnce(detail.warehouse_operator);
     const user = userEvent.setup();
     render(<App />);
 
+    // Buttons come from the API's answer for a connected wallet, so connect first.
+    await user.click(await screen.findByRole("button", { name: "Connect wallet" }));
     const row = await screen.findByTitle(summary.contract_id);
     await user.click(row);
 
@@ -143,10 +151,12 @@ describe("App", () => {
   it("looks up a typed-in contract ID via the form, not just cached rows", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse([]));
     fetchMock.mockResolvedValueOnce(jsonResponse(detail));
+    vi.mocked(wallet.connectWallet).mockResolvedValueOnce(detail.warehouse_operator);
     const user = userEvent.setup();
     render(<App />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole("button", { name: "Connect wallet" }));
 
     const input = screen.getByLabelText("Contract ID");
     await user.type(input, "CDJGUBCZIDNNWXW2I5PQ6AIOTRR34ISWIZCUK2QDF5XURZANDAVJLMQY");
@@ -163,10 +173,12 @@ describe("App", () => {
         resolveDetail = res;
       }),
     );
+    vi.mocked(wallet.connectWallet).mockResolvedValueOnce(detail.warehouse_operator);
     const user = userEvent.setup();
     render(<App />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole("button", { name: "Connect wallet" }));
     await user.type(screen.getByLabelText("Contract ID"), "CLOOKUP");
     await user.click(screen.getByRole("button", { name: "Look up" }));
 
@@ -229,9 +241,27 @@ describe("App", () => {
       settlement_bps: 8_100,
     };
     const readySummary: CommitmentSummary = { ...summary, status: "ReadyForDelivery" };
+    allowedActions = ["confirm_delivery"];
 
+    const readyLot = {
+      id: "LOT-READY",
+      lotId: "LOT-READY",
+      crop: "Maize",
+      gradeIndex: 1,
+      weightKg: 900,
+      moisturePct: 13.5,
+      bagCount: 18,
+      bagWeightsKg: [],
+      warehouseAddress: null,
+      contractId: readySummary.contract_id,
+      boundContractId: null,
+      photoHashes: [],
+      photos: [],
+      createdAt: "2026-12-19T00:00:00.000Z",
+    };
     fetchMock.mockResolvedValueOnce(jsonResponse([readySummary])); // initial list
     fetchMock.mockResolvedValueOnce(jsonResponse(readyDetail)); // click row -> detail
+    fetchMock.mockResolvedValueOnce(jsonResponse([readyLot])); // listLots for confirm-delivery
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_DELIVERY_XDR" })); // buildConfirmDeliveryTx
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "def" })); // submitTx
     fetchMock.mockResolvedValueOnce(jsonResponse(deliveredDetail)); // post-confirm refresh
@@ -244,9 +274,10 @@ describe("App", () => {
 
     await user.click(await screen.findByRole("button", { name: "Connect wallet" }));
     await user.click(await screen.findByTitle(readySummary.contract_id));
-    await user.clear(screen.getByLabelText("Delivered quantity"));
-    await user.type(screen.getByLabelText("Delivered quantity"), "900");
-    await user.selectOptions(screen.getByLabelText("Grade"), "1");
+    // The form appears once the API's answer for this wallet has loaded.
+    expect(await screen.findByLabelText("Intake lot")).toHaveValue("LOT-READY");
+    expect(screen.getByLabelText("Delivered quantity")).toHaveValue(900);
+    expect(screen.getByLabelText("Grade")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Confirm delivery" }));
 
     await waitFor(() => expect(screen.getByText("Delivered")).toBeInTheDocument());
@@ -256,6 +287,7 @@ describe("App", () => {
     expect(confirmCall).toBeDefined();
     expect(String(confirmCall?.[1]?.body)).toContain('"deliveredQuantity":900');
     expect(String(confirmCall?.[1]?.body)).toContain('"gradeIndex":1');
+    expect(String(confirmCall?.[1]?.body)).toContain('"lotId":"LOT-READY"');
   });
 
   it("prints the confirmed delivery summary", async () => {

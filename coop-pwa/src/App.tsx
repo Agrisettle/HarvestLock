@@ -9,13 +9,22 @@ import {
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
 } from "./api";
+import { available, provision, savedAddress } from "./passkey";
 import { connectWallet, signTransactionXdr } from "./wallet";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
 import { OfflineQueueBanner } from "./components/OfflineQueueBanner";
 import { LanguagePicker } from "./components/LanguagePicker";
+import { VoiceGuideToggle } from "./components/VoiceGuideToggle";
+import { TapToHear } from "./components/TapToHear";
 import { I18nProvider, useI18n } from "./i18n";
 import { enqueueClaim, listQueuedClaims, removeQueuedClaim, isOfflineError, type QueuedClaim } from "./offlineQueue";
+import {
+  readVoiceModeEnabled,
+  writeVoiceModeEnabled,
+  readIconFirstLayout,
+  writeIconFirstLayout,
+} from "./voiceGuide";
 
 export default function App() {
   return (
@@ -27,6 +36,16 @@ export default function App() {
 
 function AppContent() {
   const { t } = useI18n();
+  const [voiceEnabled, setVoiceEnabled] = useState(readVoiceModeEnabled);
+  const [iconFirst, setIconFirst] = useState(readIconFirstLayout);
+  function toggleVoiceEnabled(enabled: boolean) {
+    setVoiceEnabled(enabled);
+    writeVoiceModeEnabled(enabled);
+  }
+  function toggleIconFirst(enabled: boolean) {
+    setIconFirst(enabled);
+    writeIconFirstLayout(enabled);
+  }
   const [commitments, setCommitments] = useState<CommitmentSummary[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(true);
@@ -44,6 +63,17 @@ function AppContent() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
+  const [smartAccount, setSmartAccount] = useState(savedAddress);
+  const [supported, setSupported] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  useEffect(() => { void available().then(setSupported).catch(() => setSupported(false)); }, []);
+  async function registerAccount() {
+    setRegistering(true);
+    setWalletError(null);
+    try { setSmartAccount(await provision()); }
+    catch (e) { setWalletError(e instanceof Error ? e.message : "Registration failed"); }
+    finally { setRegistering(false); }
+  }
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [claimingTranche, setClaimingTranche] = useState<1 | 2 | null>(null);
@@ -260,9 +290,17 @@ function AppContent() {
       <a href="#main-content" className="skip-link">
         {t("app.skipToContent")}
       </a>
-      <header className="app-header">
-        <h1>{t("app.title")}</h1>
+      <header className={iconFirst ? "app-header app-header-icon-first" : "app-header"}>
+        <TapToHear promptKey="nav-dashboard" voiceEnabled={voiceEnabled} iconFirst={iconFirst}>
+          <h1>{t("app.title")}</h1>
+        </TapToHear>
         <div className="header-actions">
+          <VoiceGuideToggle
+            voiceEnabled={voiceEnabled}
+            iconFirst={iconFirst}
+            onToggleVoice={toggleVoiceEnabled}
+            onToggleIconFirst={toggleIconFirst}
+          />
           <LanguagePicker />
           <span className="tag">{t("app.tag")}</span>
           {walletAddress ? (
@@ -276,6 +314,15 @@ function AppContent() {
       </header>
 
       <main id="main-content" tabIndex={-1}>
+        {smartAccount ? (
+          <label>{t("app.cooperativeAddress")}
+            <input readOnly value={smartAccount} onFocus={e => e.target.select()} />
+          </label>
+        ) : supported && (
+          <button className="wallet-button" disabled={registering} onClick={registerAccount}>
+            {registering ? t("app.registering") : t("app.createPasskey")}
+          </button>
+        )}
         {walletError && <div className="error-banner" role="alert">{walletError}</div>}
 
         <OfflineQueueBanner
