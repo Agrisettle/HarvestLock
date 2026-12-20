@@ -104,6 +104,7 @@ import { monitoringRoutes } from "./monitoringRoutes.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
 import { appealsRoutes } from "./appealsRoutes.js";
 import { profileRoutes } from "./profileRoutes.js";
+import { jobRoutes } from "./jobs/routes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -1619,6 +1620,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
   await app.register(monitoringRoutes, {});
+  // The background job queue's operator view (issue #588): src/jobs/routes.ts.
+  await app.register(jobRoutes);
 
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);

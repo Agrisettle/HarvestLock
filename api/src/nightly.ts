@@ -1,9 +1,10 @@
 import "dotenv/config";
-import { Keypair } from "@stellar/stellar-sdk";
 import { pool } from "./db/pool.js";
-import { erase, anchor } from "./maintenance.js";
+import { nightlyMaintenance } from "./jobs/handlers.js";
+
+// One-off run by hand; the worker runs the same as `maintenance.nightly`.
 try {
-  const count = await erase(Keypair.fromSecret(process.env.RECEIPT_SECRET ?? ""));
-  console.log("Erased member records", count);
-  await anchor(Keypair.fromSecret(process.env.ANCHOR_TESTNET_SECRET ?? ""));
-} finally { await pool.end(); }
+  await nightlyMaintenance();
+} finally {
+  await pool.end();
+}

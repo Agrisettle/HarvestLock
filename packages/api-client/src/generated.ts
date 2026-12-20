@@ -190,6 +190,21 @@ export const API_OPERATIONS = [
     "path": "/commitments/{contractId}/rulings"
   },
   {
+    "operationId": "getJobSummary",
+    "method": "GET",
+    "path": "/admin/jobs/summary"
+  },
+  {
+    "operationId": "listJobs",
+    "method": "GET",
+    "path": "/admin/jobs"
+  },
+  {
+    "operationId": "retryJob",
+    "method": "POST",
+    "path": "/admin/jobs/{id}/retry"
+  },
+  {
     "operationId": "getTransactionStatus",
     "method": "GET",
     "path": "/transactions/{hash}"
