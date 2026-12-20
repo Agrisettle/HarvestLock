@@ -16,6 +16,7 @@ export const SMS_EVENT_KEYS = [
   "dispute_flagged",
   "dispute_resolved",
   "settlement_complete",
+  "allocation_recorded",
 ] as const;
 
 export type SmsEventKey = (typeof SMS_EVENT_KEYS)[number];
@@ -39,6 +40,7 @@ export const SMS_TEMPLATES: Record<SmsLocale, Record<SmsEventKey, string>> = {
     dispute_flagged: "HarvestLock: A dispute has been flagged. Actions are paused until it is resolved.",
     dispute_resolved: "HarvestLock: The dispute has been resolved. Normal processing has resumed.",
     settlement_complete: "HarvestLock: Settlement is complete. Funds have been sent to your cooperative.",
+    allocation_recorded: "HarvestLock: Your share is {sharePercent}% of this delivery. Dial {ussdCode}, enter PIN {pin} to verify.",
   },
   yo: {
     advance_released: "HarvestLock: A ti san owó ìṣáájú rẹ. Kàn sí ẹgbẹ́ alájọṣepọ̀ rẹ láti gbà á.",
@@ -47,6 +49,7 @@ export const SMS_TEMPLATES: Record<SmsLocale, Record<SmsEventKey, string>> = {
     dispute_flagged: "HarvestLock: A ti gbé àríyànjiyàn dìde. Gbogbo ìgbésẹ̀ dúró títí a ó fi yanjú rẹ̀.",
     dispute_resolved: "HarvestLock: A ti yanjú àríyànjiyàn náà. Iṣẹ́ ti padà bọ̀ sípò.",
     settlement_complete: "HarvestLock: Ìsanwó ìkẹyìn ti parí. A ti fi owó ránṣẹ́ sí ẹgbẹ́ alájọṣepọ̀ rẹ.",
+    allocation_recorded: "HarvestLock: Ìpín rẹ jẹ́ {sharePercent}% nínú ìfijiṣẹ́ yìí. Pe {ussdCode}, tẹ PIN {pin} láti fẹsẹ̀ rẹ̀ múlẹ̀.",
   },
   ha: {
     advance_released: "HarvestLock: An saki kuɗin gabanku. Ku tuntuɓi ƙungiyarku ta haɗin gwiwa don karɓa.",
@@ -55,6 +58,7 @@ export const SMS_TEMPLATES: Record<SmsLocale, Record<SmsEventKey, string>> = {
     dispute_flagged: "HarvestLock: An tayar da takaddama. An dakatar da ayyuka har sai an warware ta.",
     dispute_resolved: "HarvestLock: An warware takaddamar. Ayyuka sun ci gaba kamar yadda aka saba.",
     settlement_complete: "HarvestLock: An kammala biyan ƙarshe. An tura kuɗin zuwa ƙungiyarku ta haɗin gwiwa.",
+    allocation_recorded: "HarvestLock: Rabonka shine {sharePercent}% na wannan isarwa. Kira {ussdCode}, shigar da PIN {pin} don tabbatarwa.",
   },
   ig: {
     advance_released: "HarvestLock: Ewepụtala ego nkwado gị. Kpọtụrụ otu gị ka i nweta ya.",
@@ -63,6 +67,7 @@ export const SMS_TEMPLATES: Record<SmsLocale, Record<SmsEventKey, string>> = {
     dispute_flagged: "HarvestLock: Ewelitela esemokwu. A kwụsịtụrụ omume niile ruo mgbe edozi ya.",
     dispute_resolved: "HarvestLock: Edoziela esemokwu ahụ. Usoro nkịtị amalitela ọzọ.",
     settlement_complete: "HarvestLock: Emechara nkwụghachi ụgwọ. Ezigara ego na otu gị.",
+    allocation_recorded: "HarvestLock: Òkè gị bụ {sharePercent}% nke nnyefe a. Kpọọ {ussdCode}, tinye PIN {pin} iji kwenye ya.",
   },
 };
 
@@ -131,10 +136,24 @@ function getFormatter(locale: SmsLocale, eventKey: SmsEventKey): IntlMessageForm
  * placeholder the reviewed copy uses; docs/sms-templates.md asks for a
  * short, grouped integer ("1,200"), never a decimal.
  */
-export function renderSms(locale: SmsLocale, eventKey: SmsEventKey, vars: { quantity?: number } = {}): string {
+export function renderSms(
+  locale: SmsLocale,
+  eventKey: SmsEventKey,
+  vars: { quantity?: number; sharePercent?: string; ussdCode?: string; pin?: string } = {},
+): string {
   const quantity = Number.isFinite(vars.quantity)
     ? Math.trunc(vars.quantity as number).toLocaleString("en-US")
     : "";
-  const formatted = getFormatter(locale, eventKey).format({ quantity });
+  const formatted = getFormatter(locale, eventKey).format({
+    quantity,
+    sharePercent: vars.sharePercent ?? "",
+    ussdCode: vars.ussdCode ?? "",
+    pin: vars.pin ?? "",
+  });
   return typeof formatted === "string" ? formatted : String(formatted);
+}
+
+/** `share_bps` (0-10000) as the two-decimal percentage string the templates expect, e.g. 1250 -> "12.50". */
+export function shareBpsToPercent(shareBps: number): string {
+  return (shareBps / 100).toFixed(2);
 }

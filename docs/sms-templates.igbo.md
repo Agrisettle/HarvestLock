@@ -17,11 +17,15 @@ locale without changing message shape.
 | `dispute_flagged` | HarvestLock: Ewelitela esemokwu. A kwụsịtụrụ omume niile ruo mgbe edozi ya. | 75 |
 | `dispute_resolved` | HarvestLock: Edoziela esemokwu ahụ. Usoro nkịtị amalitela ọzọ. | 62 |
 | `settlement_complete` | HarvestLock: Emechara nkwụghachi ụgwọ. Ezigara ego na otu gị. | 61 |
+| `allocation_recorded` | HarvestLock: Òkè gị bụ {sharePercent}% nke nnyefe a. Kpọọ {ussdCode}, tinye PIN {pin} iji kwenye ya. | 94 |
 
 ### Placeholders
 
 - `{quantity}` — keep the same meaning as the English baseline: the delivered
   unit count. Substitute a short value such as `1,200`.
+- `{sharePercent}`, `{ussdCode}`, `{pin}` — same meaning as the English
+  baseline (see sms-templates.md). This translation is a draft pending
+  native-speaker review, same as the rest of this file.
 
 ## Length and encoding
 

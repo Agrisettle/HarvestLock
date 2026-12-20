@@ -2101,7 +2101,7 @@ describe("pending submissions (issue #405)", () => {
     const submit = vi
       .spyOn(txModule, "submitSignedTransaction")
       .mockResolvedValueOnce({ status: "PENDING", hash: PENDING_HASH });
-    const record = vi.spyOn(allocationDb, "recordAllocationMembers").mockResolvedValue(undefined);
+    const record = vi.spyOn(allocationDb, "recordAllocationMembers").mockResolvedValue([]);
     const get = vi.spyOn(rpcServer, "getTransaction");
     try {
       const submitted = await app.inject({
@@ -2181,7 +2181,7 @@ describe("pending submissions (issue #405)", () => {
     const submit = vi
       .spyOn(txModule, "submitSignedTransaction")
       .mockResolvedValueOnce({ status: "PENDING", hash: FAILED_HASH });
-    const record = vi.spyOn(allocationDb, "recordAllocationMembers").mockResolvedValue(undefined);
+    const record = vi.spyOn(allocationDb, "recordAllocationMembers").mockResolvedValue([]);
     const get = vi
       .spyOn(rpcServer, "getTransaction")
       .mockResolvedValue({ status: rpc.Api.GetTransactionStatus.FAILED } as never);
