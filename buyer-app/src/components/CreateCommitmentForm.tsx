@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { durationToSecs, parseTokenAmount, percentToBps, type DurationUnit } from "../amount";
 import { checkExposure } from "../api";
+import { StandingBadge } from "./StandingBadge";
+
+// A Stellar G... public key is exactly 56 base32 characters -- cheap
+// enough to check client-side before firing off a standing lookup on
+// every keystroke of a still-incomplete address (issue #572).
+function looksLikeStellarAddress(value: string): boolean {
+  return /^G[A-Z2-7]{55}$/.test(value.trim());
+}
 
 // Mirrors api/src/server.ts's MIN_CLAIM_WINDOW_SECS/MAX_CLAIM_WINDOW_SECS
 // (and the two window pairs below) — the API enforces these regardless,
@@ -330,6 +338,7 @@ export function CreateCommitmentForm({
         placeholder="G..."
         spellCheck={false}
       />
+      {looksLikeStellarAddress(fields.cooperative) && <StandingBadge address={fields.cooperative.trim()} />}
 
       <label htmlFor="warehouse-address">Warehouse operator address</label>
       <input

@@ -126,6 +126,8 @@ import {
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
+import { parseCsvImport } from "./csvImport.js";
+import { generateSeasonStatement, formatStatementText } from "./statements.js";
 
 /**
  * Every route below takes a contract ID at some point. Before this
@@ -1973,6 +1975,81 @@ export async function buildServer(options: BuildServerOptions = {}) {
         barred_at: null,
       }
     );
+  });
+
+  // ---- Bulk CSV import of cooperative members (#564) ----
+  app.post<{
+    Params: { contractId: string };
+    Body: { csv: string; sourcePublicKey: string };
+  }>("/commitments/:contractId/members/import", async (req, reply) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    if (typeof req.body.csv !== "string" || req.body.csv.trim().length === 0) {
+      throw new BadRequestError("csv must be a non-empty string");
+    }
+    requireValidPublicKey(req.body.sourcePublicKey, "sourcePublicKey");
+
+    const result = parseCsvImport(req.body.csv);
+
+    if (result.valid.length === 0) {
+      return reply.code(400).send({
+        imported: 0,
+        errors: result.errors,
+        totalRows: result.totalRows,
+      });
+    }
+
+    let totalBps = 0;
+    for (const m of result.valid) {
+      totalBps += m.shareBps;
+    }
+    if (totalBps > 10_000) {
+      throw new BadRequestError(`valid members' shareBps sum to ${totalBps}, over the 10000 bps ceiling`);
+    }
+
+    const staged = stageAllocationMembers(result.valid);
+    const unsignedXdr = await buildInvokeTransaction({
+      contractId,
+      method: "set_allocation",
+      sourcePublicKey: req.body.sourcePublicKey,
+      args: [
+        xdr.ScVal.scvVec(staged.map((m) => allocationMemberToScVal(Buffer.from(m.memberHash, "hex"), m.shareBps))),
+      ],
+    });
+
+    return reply.code(200).send({
+      xdr: unsignedXdr,
+      members: staged,
+      imported: result.valid.length,
+      errors: result.errors,
+      totalRows: result.totalRows,
+    });
+  });
+
+  // ---- Season statements for cooperatives and members (#566) ----
+  app.get<{
+    Params: { cooperativeAddress: string };
+    Querystring: { seasonStart: string; seasonEnd: string; format?: string };
+  }>("/cooperatives/:cooperativeAddress/statements", async (req, reply) => {
+    requireValidPublicKey(req.params.cooperativeAddress, "cooperativeAddress");
+    const { seasonStart, seasonEnd } = req.query;
+    if (!seasonStart || !seasonEnd) {
+      throw new BadRequestError("seasonStart and seasonEnd query parameters are required");
+    }
+
+    const statement = await generateSeasonStatement({
+      cooperativeAddress: req.params.cooperativeAddress,
+      seasonStart,
+      seasonEnd,
+    });
+
+    if (req.query.format === "text") {
+      return reply
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .send(formatStatementText(statement));
+    }
+
+    return statement;
   });
     },
     { prefix: "/v1" },

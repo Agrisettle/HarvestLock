@@ -103,5 +103,5 @@ jobs:
       - name: migrate (proves the schema is actually valid SQL)
         run: npm run migrate
 
-      - name: test (server.test.ts + reputation.test.ts + retry.test.ts + reputation v2/appeals/profile/credentials + exposureLimits.test.ts -- no Stellar network calls)
-        run: npx vitest run test/server.test.ts test/reputation.test.ts test/retry.test.ts test/reputationEngine.test.ts test/appeals.test.ts test/profile.test.ts test/credentials.test.ts test/exposureLimits.test.ts
+      - name: test (server.test.ts + reputation.test.ts + retry.test.ts + reputation v2/appeals/profile/credentials + exposureLimits.test.ts + csvImport/statements -- no Stellar network calls)
+        run: npx vitest run test/server.test.ts test/reputation.test.ts test/retry.test.ts test/reputationEngine.test.ts test/appeals.test.ts test/profile.test.ts test/credentials.test.ts test/exposureLimits.test.ts src/csvImport.test.ts src/statements.test.ts
