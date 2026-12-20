@@ -146,11 +146,18 @@ export async function checkExposure(input: ExposureCandidate): Promise<ExposureB
   const candidates = scopeCandidates(input);
   if (candidates.length === 0) return [];
 
+  // One OR'd condition per candidate (at most 3: cooperative/region/crop)
+  // rather than a tuple-vs-array comparison -- Postgres has no `= ANY`
+  // over (scope_type, scope_value) pairs without an explicit composite
+  // type, and this table is small enough that a handful of conditions
+  // costs nothing.
+  const conditions = candidates.map((_, i) => `(scope_type = $${i * 2 + 1} AND scope_value = $${i * 2 + 2})`);
+  const params = candidates.flatMap((c) => [c.scopeType, c.scopeValue]);
   const { rows: limits } = await pool.query<ExposureLimitRow>(
     `SELECT id, scope_type, scope_value, limit_amount::text, mode, created_at
      FROM exposure_limits
-     WHERE (scope_type, scope_value) = ANY ($1::text[][])`,
-    [candidates.map((c) => [c.scopeType, c.scopeValue])],
+     WHERE ${conditions.join(" OR ")}`,
+    params,
   );
   if (limits.length === 0) return [];
 
