@@ -2,6 +2,15 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateCommitmentForm, validateCreateCommitmentFields, parseGradePriceBps, type CreateCommitmentFields } from "./CreateCommitmentForm";
+import { checkExposure } from "../api";
+
+// #555's exposure check runs on every submit attempt; stub it to "no
+// breach" by default so every existing test below (none of which cares
+// about concentration limits) keeps exercising onSubmit exactly as
+// before. Tests that do care override with mockResolvedValueOnce.
+vi.mock("../api", () => ({
+  checkExposure: vi.fn().mockResolvedValue({ breaches: [], blocked: false }),
+}));
 
 const validFields: CreateCommitmentFields = {
   cooperative: "GCOOPADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
@@ -21,6 +30,8 @@ const validFields: CreateCommitmentFields = {
   oracleMaxAgeSecs: String(60 * 60 * 24),
   denominatedAmount: "",
   rolesAcknowledged: true,
+  region: "",
+  crop: "",
 };
 
 describe("validateCreateCommitmentFields", () => {
@@ -213,6 +224,67 @@ describe("CreateCommitmentForm", { timeout: 20_000 }, () => {
     );
   });
 
+  async function fillValidForm(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText("Cooperative address"), validFields.cooperative);
+    await user.type(screen.getByLabelText("Warehouse operator address"), validFields.warehouseOperator);
+    await user.type(screen.getByLabelText("Token contract address"), validFields.token);
+    await user.type(screen.getByLabelText("Total amount (USDC)"), "100");
+    await user.clear(screen.getByLabelText("Advance 1 share (%)"));
+    await user.type(screen.getByLabelText("Advance 1 share (%)"), "15");
+    await user.clear(screen.getByLabelText("Advance 2 share (%)"));
+    await user.type(screen.getByLabelText("Advance 2 share (%)"), "20");
+    await user.clear(screen.getByLabelText("Claim window"));
+    await user.type(screen.getByLabelText("Claim window"), "1");
+    await user.selectOptions(screen.getByLabelText("Claim window unit"), "hours");
+    await user.type(screen.getByLabelText(/Contracted quantity/), validFields.contractedQuantity);
+    await user.click(screen.getByRole("checkbox", { name: /Roles & Responsibilities/ }));
+  }
+
+  it("#555: a warn-mode breach blocks submission until the buyer acknowledges it, then lets it through", async () => {
+    vi.mocked(checkExposure).mockResolvedValueOnce({
+      blocked: false,
+      breaches: [
+        { scopeType: "cooperative", scopeValue: validFields.cooperative, mode: "warn", limitAmount: "1000", currentAmount: "900", projectedAmount: "1900" },
+      ],
+    });
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(<CreateCommitmentForm onSubmit={onSubmit} submitting={false} submitError={null} />);
+
+    await fillValidForm(user);
+    await user.click(screen.getByRole("button", { name: "Create commitment" }));
+
+    expect(await screen.findByText(/over its configured limit/)).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // Submitting again before acknowledging still doesn't call onSubmit.
+    await user.click(screen.getByRole("button", { name: "Create commitment" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("checkbox", { name: /exceeds a configured concentration limit/ }));
+    await user.click(screen.getByRole("button", { name: "Create commitment" }));
+    expect(onSubmit).toHaveBeenCalled();
+  });
+
+  it("#555: a block-mode breach never calls onSubmit, with no way to override it", async () => {
+    vi.mocked(checkExposure).mockResolvedValueOnce({
+      blocked: true,
+      breaches: [
+        { scopeType: "region", scopeValue: "Kano", mode: "block", limitAmount: "1000", currentAmount: "950", projectedAmount: "1950" },
+      ],
+    });
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(<CreateCommitmentForm onSubmit={onSubmit} submitting={false} submitError={null} />);
+
+    await fillValidForm(user);
+    await user.click(screen.getByRole("button", { name: "Create commitment" }));
+
+    expect(await screen.findByText(/cannot be overridden/)).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.queryByRole("checkbox", { name: /exceeds a configured concentration limit/ })).not.toBeInTheDocument();
+  });
+
   it("rejects an amount with more than 7 decimal places without submitting", async () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();
@@ -320,6 +392,8 @@ describe("CreateCommitmentForm keyboard navigation audit (Issue #73)", { timeout
     const whInput = screen.getByLabelText("Warehouse operator address");
     const tokenInput = screen.getByLabelText("Token contract address");
     const amountInput = screen.getByLabelText("Total amount (USDC)");
+    const regionInput = screen.getByLabelText(/Region/);
+    const cropInput = screen.getByLabelText(/Crop/);
     const adv1Input = screen.getByLabelText("Advance 1 share (%)");
     const adv2Input = screen.getByLabelText("Advance 2 share (%)");
     const claimInput = screen.getByLabelText("Claim window");
@@ -345,6 +419,12 @@ describe("CreateCommitmentForm keyboard navigation audit (Issue #73)", { timeout
 
     await user.tab();
     expect(amountInput).toHaveFocus();
+
+    await user.tab();
+    expect(regionInput).toHaveFocus();
+
+    await user.tab();
+    expect(cropInput).toHaveFocus();
 
     await user.tab();
     expect(adv1Input).toHaveFocus();

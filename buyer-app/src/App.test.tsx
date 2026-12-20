@@ -336,9 +336,11 @@ describe("App", () => {
     // explicit timeout, same reasoning as stellar.test.ts's live tests.
 
     fetchMock.mockResolvedValueOnce(jsonResponse([])); // initial list
+    fetchMock.mockResolvedValueOnce(jsonResponse({ breaches: [], blocked: false })); // checkExposure (#555)
     fetchMock.mockResolvedValueOnce(jsonResponse({ contractId: newContractId })); // deployCommitment
     fetchMock.mockResolvedValueOnce(jsonResponse({ xdr: "UNSIGNED_INIT_XDR" })); // buildInitializeTx
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "SUCCESS", hash: "xyz" })); // submitTx
+    fetchMock.mockResolvedValueOnce(jsonResponse({})); // recordExposure (#555), best-effort
     fetchMock.mockResolvedValueOnce(jsonResponse([])); // refreshList after create
     fetchMock.mockResolvedValueOnce(jsonResponse(newDetail)); // loadDetail(newContractId)
 

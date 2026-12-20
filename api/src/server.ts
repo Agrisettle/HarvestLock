@@ -80,6 +80,13 @@ import {
   regradeLot,
 } from "./lotRegrades.js";
 import { networkPassphrase, rpcPool } from "./stellar/rpc.js";
+import {
+  createExposureLimit,
+  listExposureLimits,
+  deleteExposureLimit,
+  checkExposure,
+  recordExposureCommitment,
+} from "./exposureLimits.js";
 import { InviteError, inviteStore } from "./invites.js";
 import {
   computeImpactStats,
@@ -1894,6 +1901,35 @@ export async function buildServer(options: BuildServerOptions = {}) {
       from: req.query.from,
       to: req.query.to,
     });
+  });
+
+  // ---- Buyer-defined concentration limits (#555) ----
+  app.post<{
+    Body: { scopeType: string; scopeValue: string; limitAmount: string | number; mode?: string };
+  }>("/exposure-limits", async (req, reply) => {
+    const limit = await createExposureLimit(req.body);
+    return reply.code(201).send(limit);
+  });
+
+  app.get("/exposure-limits", async () => listExposureLimits());
+
+  app.delete<{ Params: { id: string } }>("/exposure-limits/:id", async (req, reply) => {
+    await deleteExposureLimit(req.params.id);
+    return reply.code(204).send();
+  });
+
+  app.post<{
+    Body: { cooperativeAddress: string; region?: string; crop?: string; amount: string | number };
+  }>("/exposure-limits/check", async (req) => {
+    const breaches = await checkExposure(req.body);
+    return { breaches, blocked: breaches.some((b) => b.mode === "block") };
+  });
+
+  app.post<{
+    Body: { cooperativeAddress: string; region?: string; crop?: string; amount: string | number };
+  }>("/exposure-limits/record", async (req, reply) => {
+    const recorded = await recordExposureCommitment(req.body);
+    return reply.code(201).send(recorded);
   });
 
   // ---- Lot storage quality loss and re-grading (#620) ----
