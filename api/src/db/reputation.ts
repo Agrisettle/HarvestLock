@@ -219,25 +219,27 @@ function toEngineInput(row: StandingEventRow): StandingEventInput {
 
 /**
  * Replays every event on record for `address` through the engine and
- * writes the result into `party_standing`. Deliberately overwrites
- * `score`/`rules_version`/the v2 counters outright (not an incremental
- * update) — the whole point of the engine being a pure function over
- * events is that recomputing is always safe to repeat, including after a
- * rule change or a granted appeal. The legacy `strike_count`/`barred`
- * columns are left untouched here: v1's bar-on-write behavior
- * (recordBuyerDefault/recordCooperativeForfeiture) stays authoritative for
- * those two columns so existing callers (`requireNotBarred`, the arbiter
- * console) see no behavior change; `barred`/`strikeCount` as the v2 engine
- * computes them are exposed separately (see profile.ts) rather than
- * overwriting the v1 bar flag a caller may be actively enforcing against.
+ * writes the result into `party_standing` -- including `strike_count` and
+ * `barred`/`barred_reason`/`barred_at`, which the engine now owns outright
+ * once anything has recomputed an address: a granted appeal (db/appeals.ts)
+ * excludes its event from the replay (engine.ts's `appealGranted`
+ * handling), so recomputing is exactly how a wrongful bar actually lifts,
+ * not just a side display. `recordBuyerDefault`/`recordCooperativeForfeiture`
+ * still set the v1 bar synchronously on the event's own write (so
+ * `requireNotBarred` has an answer before any recompute runs at all), but
+ * `applyReputationConsequences` always calls this right after, and from
+ * then on every subsequent recompute (including an appeal's) is what
+ * actually governs `barred` -- deliberately overwritten outright each time,
+ * not incrementally, since the engine is a pure function of the full event
+ * set and recomputing is always safe to repeat.
  */
 export async function recomputeStanding(address: string, rules = RULES_V1): Promise<ComputedStanding> {
   const events = await listStandingEvents(address);
   const computed = computeStanding(address, events.map(toEngineInput), rules);
 
   await pool.query(
-    `INSERT INTO party_standing (address, score, rules_version, on_time_delivery_count, disputes_won, disputes_lost, cancellations, recomputed_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+    `INSERT INTO party_standing (address, score, rules_version, on_time_delivery_count, disputes_won, disputes_lost, cancellations, recomputed_at, strike_count, barred, barred_reason, barred_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9, $10, CASE WHEN $9 THEN now() ELSE NULL END)
      ON CONFLICT (address) DO UPDATE SET
        score = EXCLUDED.score,
        rules_version = EXCLUDED.rules_version,
@@ -245,8 +247,27 @@ export async function recomputeStanding(address: string, rules = RULES_V1): Prom
        disputes_won = EXCLUDED.disputes_won,
        disputes_lost = EXCLUDED.disputes_lost,
        cancellations = EXCLUDED.cancellations,
-       recomputed_at = now()`,
-    [address, computed.score, computed.rulesVersion, computed.onTimeDeliveryCount, computed.disputesWon, computed.disputesLost, computed.cancellations],
+       recomputed_at = now(),
+       strike_count = EXCLUDED.strike_count,
+       barred = EXCLUDED.barred,
+       barred_reason = EXCLUDED.barred_reason,
+       barred_at = CASE
+         WHEN EXCLUDED.barred AND party_standing.barred THEN party_standing.barred_at
+         WHEN EXCLUDED.barred THEN now()
+         ELSE NULL
+       END`,
+    [
+      address,
+      computed.score,
+      computed.rulesVersion,
+      computed.onTimeDeliveryCount,
+      computed.disputesWon,
+      computed.disputesLost,
+      computed.cancellations,
+      computed.strikeCount,
+      computed.barred,
+      computed.barredReason,
+    ],
   );
 
   return computed;
