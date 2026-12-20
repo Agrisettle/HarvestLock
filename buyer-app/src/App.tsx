@@ -6,6 +6,7 @@ import {
   submitTx,
   deployCommitment,
   buildInitializeTx,
+  recordExposure,
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
 } from "./api";
@@ -174,6 +175,19 @@ export default function App() {
         })
         .then(({ xdr }) => signTransactionXdr(xdr, walletAddress))
         .then((signedXdr) => submitTx(signedXdr, newContractId))
+        .then((result) => {
+          // Recorded only once the transaction has actually been submitted
+          // (#555) -- a commitment that never reached the network should
+          // never count toward anyone's exposure. Best-effort: a failure
+          // here doesn't undo a commitment that did go through.
+          void recordExposure({
+            cooperativeAddress: fields.cooperative,
+            region: fields.region,
+            crop: fields.crop,
+            amount: fields.totalAmount,
+          }).catch(() => {});
+          return result;
+        })
         .then(() => {
           setShowCreateForm(false);
           refreshList();

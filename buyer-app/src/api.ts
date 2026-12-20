@@ -129,6 +129,36 @@ export function deployCommitment(): Promise<{ contractId: string }> {
   return post<{ contractId: string }>("/commitments/deploy", {});
 }
 
+/** Mirrors api/src/exposureLimits.ts's ExposureBreach (#555). */
+export interface ExposureBreach {
+  scopeType: "cooperative" | "region" | "crop";
+  scopeValue: string;
+  mode: "warn" | "block";
+  limitAmount: string;
+  currentAmount: string;
+  projectedAmount: string;
+}
+
+/** Checks a prospective commitment against any configured concentration limits before the buyer signs. */
+export function checkExposure(input: {
+  cooperativeAddress: string;
+  region?: string;
+  crop?: string;
+  amount: string;
+}): Promise<{ breaches: ExposureBreach[]; blocked: boolean }> {
+  return post<{ breaches: ExposureBreach[]; blocked: boolean }>("/exposure-limits/check", input);
+}
+
+/** Records a commitment's amount toward future exposure checks, once its initialize transaction has actually been submitted. */
+export function recordExposure(input: {
+  cooperativeAddress: string;
+  region?: string;
+  crop?: string;
+  amount: string;
+}): Promise<unknown> {
+  return post("/exposure-limits/record", input);
+}
+
 export interface InitializeFields {
   buyer: string;
   cooperative: string;
