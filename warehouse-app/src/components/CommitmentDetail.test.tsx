@@ -1,9 +1,23 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CommitmentDetail } from "./CommitmentDetail";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { expectNoA11yViolations } from "../a11y";
+import type { ActionsState } from "../availableActions";
+import { ready } from "../testActions";
+
+// The component asks the API what the wallet may do (issue #607). These
+// tests are about rendering, so the answer is injected per test instead of
+// going through fetch; the default is "nothing allowed".
+const actionState = vi.hoisted(() => ({ current: { state: "idle" } as ActionsState }));
+vi.mock("../availableActions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../availableActions")>()),
+  useAvailableActions: () => actionState.current,
+}));
+beforeEach(() => {
+  actionState.current = ready([]);
+});
 
 const baseCommitment: CommitmentDetailType = {
   status: "Advance1Released",
@@ -51,11 +65,13 @@ const noopProps = {
 
 describe("CommitmentDetail's next action", () => {
   it("offers 'Mark mid-season checkpoint' for an Advance1Released commitment", () => {
+    actionState.current = ready(["mark_checkpoint"]);
     render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} />);
     expect(screen.getByRole("button", { name: "Mark mid-season checkpoint" })).toBeInTheDocument();
   });
 
   it("calls onMarkCheckpoint when that button is clicked", async () => {
+    actionState.current = ready(["mark_checkpoint"]);
     const user = userEvent.setup();
     const onMarkCheckpoint = vi.fn();
     render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} onMarkCheckpoint={onMarkCheckpoint} />);
@@ -78,6 +94,7 @@ describe("CommitmentDetail's next action", () => {
   });
 
   it("shows the confirm-delivery form once ReadyForDelivery and the remainder is funded", async () => {
+    actionState.current = ready(["confirm_delivery"]);
     const commitment = { ...baseCommitment, status: "ReadyForDelivery", remainder_funded: true };
     const { container } = render(<CommitmentDetail commitment={commitment} contractId="CXXX" {...noopProps} />);
     expect(screen.getByRole("button", { name: "Confirm delivery" })).toBeInTheDocument();
@@ -85,6 +102,7 @@ describe("CommitmentDetail's next action", () => {
   });
 
   it("passes this commitment's own contracted_quantity/grade_price_bps into the confirm-delivery form", () => {
+    actionState.current = ready(["confirm_delivery"]);
     const commitment = { ...baseCommitment, status: "ReadyForDelivery", remainder_funded: true, contracted_quantity: 500 };
     render(<CommitmentDetail commitment={commitment} contractId="CXXX" {...noopProps} />);
     expect(screen.getByLabelText("Delivered quantity")).toHaveValue(500);
@@ -130,6 +148,7 @@ describe("CommitmentDetail's delivery deadline", () => {
 
 describe("CommitmentDetail keyboard navigation audit (Issue #95)", () => {
   it("renders interactive elements with explicit type='button'", () => {
+    actionState.current = ready(["mark_checkpoint"]);
     const { unmount } = render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} />);
     const checkpointBtn = screen.getByRole("button", { name: "Mark mid-season checkpoint" });
     expect(checkpointBtn).toHaveAttribute("type", "button");
@@ -148,16 +167,21 @@ describe("CommitmentDetail keyboard navigation audit (Issue #95)", () => {
   });
 
   it("allows sequential keyboard tab navigation across controls and scroll region", async () => {
+    actionState.current = ready(["mark_checkpoint"]);
     const user = userEvent.setup();
     render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} />);
 
-    // Tab order: contractId copy button, checkpoint button, buyer copy, coop copy, tranches scroll region
+    // Tab order: contractId copy button, the "why are some actions unavailable"
+    // disclosure (issue #607), checkpoint button, buyer copy, coop copy, tranches scroll region
     const copyButtons = screen.getAllByRole("button", { name: "Copy" });
     const checkpointBtn = screen.getByRole("button", { name: "Mark mid-season checkpoint" });
     const tranchesRegion = screen.getByRole("region", { name: "Grade price schedule" });
 
     await user.tab();
     expect(copyButtons[0]).toHaveFocus();
+
+    await user.tab();
+    expect(screen.getByText("Why are some actions unavailable?")).toHaveFocus();
 
     await user.tab();
     expect(checkpointBtn).toHaveFocus();
@@ -173,6 +197,7 @@ describe("CommitmentDetail keyboard navigation audit (Issue #95)", () => {
   });
 
   it("activates checkpoint button via keyboard (Enter)", async () => {
+    actionState.current = ready(["mark_checkpoint"]);
     const user = userEvent.setup();
     const onMarkCheckpoint = vi.fn();
     render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} onMarkCheckpoint={onMarkCheckpoint} />);
@@ -213,6 +238,7 @@ describe("CommitmentDetail keyboard navigation audit (Issue #95)", () => {
   });
 
   it("sets aria-busy and disables action button when action is in flight", () => {
+    actionState.current = ready(["mark_checkpoint"]);
     render(<CommitmentDetail commitment={baseCommitment} contractId="CXXX" {...noopProps} actionInFlight={true} />);
     const checkpointBtn = screen.getByRole("button", { name: "Marking checkpoint…" });
     expect(checkpointBtn).toBeDisabled();

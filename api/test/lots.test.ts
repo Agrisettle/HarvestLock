@@ -48,12 +48,12 @@ describe("offline lot intake (#533)", () => {
       moisturePct: 13.5,
       bagWeightsKg: weights,
     };
-    const first = await app.inject({ method: "POST", url: "/lots", payload });
+    const first = await app.inject({ method: "POST", url: "/v1/lots", payload });
     expect(first.statusCode).toBe(201);
     expect(first.json()).toMatchObject({ crop: "Maize", gradeIndex: 1, weightKg: 2500, bagCount: 50 });
     const lotId = first.json().id;
 
-    const replay = await app.inject({ method: "POST", url: "/lots", payload });
+    const replay = await app.inject({ method: "POST", url: "/v1/lots", payload });
     expect(replay.statusCode).toBe(200);
     expect(replay.json().id).toBe(lotId);
 
@@ -66,8 +66,8 @@ describe("offline lot intake (#533)", () => {
   it("returns a conflict when the same idempotency key carries a different payload", async () => {
     const idempotencyKey = `intake-${randomBytes(8).toString("hex")}`;
     const payload = { idempotencyKey, crop: "Maize", gradeIndex: 0, moisturePct: 12, batchWeightKg: 500, bagCount: 10 };
-    expect((await app.inject({ method: "POST", url: "/lots", payload })).statusCode).toBe(201);
-    const changed = await app.inject({ method: "POST", url: "/lots", payload: { ...payload, batchWeightKg: 700 } });
+    expect((await app.inject({ method: "POST", url: "/v1/lots", payload })).statusCode).toBe(201);
+    const changed = await app.inject({ method: "POST", url: "/v1/lots", payload: { ...payload, batchWeightKg: 700 } });
     expect(changed.statusCode).toBe(409);
     expect(changed.json().message).toMatch(/idempotencyKey/i);
   });
@@ -76,7 +76,7 @@ describe("offline lot intake (#533)", () => {
     const photo = jpegWithExif();
     const stripped = await app.inject({
       method: "POST",
-      url: "/lots",
+      url: "/v1/lots",
       payload: {
         idempotencyKey: `intake-${randomBytes(8).toString("hex")}`,
         crop: "Rice",
@@ -95,7 +95,7 @@ describe("offline lot intake (#533)", () => {
 
     const kept = await app.inject({
       method: "POST",
-      url: "/lots",
+      url: "/v1/lots",
       payload: {
         idempotencyKey: `intake-${randomBytes(8).toString("hex")}`,
         crop: "Rice",
@@ -115,7 +115,7 @@ describe("offline lot intake (#533)", () => {
     const eicar = Buffer.from("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*");
     const infected = await app.inject({
       method: "POST",
-      url: "/lots",
+      url: "/v1/lots",
       payload: {
         idempotencyKey: `intake-${randomBytes(8).toString("hex")}`,
         crop: "Maize",
@@ -129,7 +129,7 @@ describe("offline lot intake (#533)", () => {
 
     const badType = await app.inject({
       method: "POST",
-      url: "/lots",
+      url: "/v1/lots",
       payload: {
         idempotencyKey: `intake-${randomBytes(8).toString("hex")}`,
         crop: "Maize",
@@ -183,7 +183,7 @@ describe("confirm-delivery bound to a recorded lot (#534)", () => {
 
     const lotRes = await app.inject({
       method: "POST",
-      url: "/lots",
+      url: "/v1/lots",
       payload: {
         idempotencyKey: `intake-${randomBytes(8).toString("hex")}`,
         crop: "Maize",
@@ -199,14 +199,14 @@ describe("confirm-delivery bound to a recorded lot (#534)", () => {
 
     const ok = await app.inject({
       method: "POST",
-      url: `/commitments/${contractId}/tx/confirm-delivery`,
+      url: `/v1/commitments/${contractId}/tx/confirm-delivery`,
       payload: { lotId, crop: "Maize", sourcePublicKey: warehouse.publicKey() },
     });
     expect(ok.statusCode).toBe(200);
 
     const reused = await app.inject({
       method: "POST",
-      url: `/commitments/${otherContract}/tx/confirm-delivery`,
+      url: `/v1/commitments/${otherContract}/tx/confirm-delivery`,
       payload: { lotId, sourcePublicKey: warehouse.publicKey() },
     });
     expect(reused.statusCode).toBe(409);
@@ -219,7 +219,7 @@ describe("confirm-delivery bound to a recorded lot (#534)", () => {
     vi.spyOn(txModule, "buildInvokeTransaction").mockResolvedValue("UNSIGNED_XDR");
     const lotRes = await app.inject({
       method: "POST",
-      url: "/lots",
+      url: "/v1/lots",
       payload: {
         idempotencyKey: `intake-${randomBytes(8).toString("hex")}`,
         crop: "Maize",
@@ -232,7 +232,7 @@ describe("confirm-delivery bound to a recorded lot (#534)", () => {
     const lotId = lotRes.json().id;
     const badCrop = await app.inject({
       method: "POST",
-      url: `/commitments/${contractId}/tx/confirm-delivery`,
+      url: `/v1/commitments/${contractId}/tx/confirm-delivery`,
       payload: { lotId, crop: "Rice", sourcePublicKey: warehouse.publicKey() },
     });
     expect(badCrop.statusCode).toBe(409);
@@ -240,7 +240,7 @@ describe("confirm-delivery bound to a recorded lot (#534)", () => {
 
     const badGrade = await app.inject({
       method: "POST",
-      url: `/commitments/${contractId}/tx/confirm-delivery`,
+      url: `/v1/commitments/${contractId}/tx/confirm-delivery`,
       payload: { lotId, gradeIndex: 2, sourcePublicKey: warehouse.publicKey() },
     });
     expect(badGrade.statusCode).toBe(409);
@@ -275,7 +275,7 @@ describe("content-addressed evidence storage (#535)", () => {
     const message = evidenceMessage(contractId, issuedAt, { kind: "file", contentSha256: contentSha256(content), supersedes: null });
     return app.inject({
       method: "POST",
-      url: `/commitments/${contractId}/evidence`,
+      url: `/v1/commitments/${contractId}/evidence`,
       payload: {
         submitterPublicKey: kp.publicKey(),
         kind: "file",
@@ -315,7 +315,7 @@ describe("content-addressed evidence storage (#535)", () => {
     const headers = await readHeaders(arbiter, contractId);
     const urlRes = await app.inject({
       method: "POST",
-      url: `/commitments/${contractId}/evidence/${entry.id}/download-url`,
+      url: `/v1/commitments/${contractId}/evidence/${entry.id}/download-url`,
       headers,
     });
     expect(urlRes.statusCode).toBe(200);
@@ -331,7 +331,7 @@ describe("content-addressed evidence storage (#535)", () => {
     const outsider = Keypair.random();
     const denied = await app.inject({
       method: "POST",
-      url: `/commitments/${contractId}/evidence/${entry.id}/download-url`,
+      url: `/v1/commitments/${contractId}/evidence/${entry.id}/download-url`,
       headers: await readHeaders(outsider, contractId),
     });
     expect(denied.statusCode).toBe(403);
@@ -346,7 +346,7 @@ describe("content-addressed evidence storage (#535)", () => {
     store.objects.set(entry.file.sha256, Buffer.from("tampered bytes"));
     const download = await app.inject({
       method: "GET",
-      url: `/commitments/${contractId}/evidence/${entry.id}/file`,
+      url: `/v1/commitments/${contractId}/evidence/${entry.id}/file`,
       headers: await readHeaders(buyer, contractId),
     });
     expect(download.statusCode).toBe(409);
@@ -366,7 +366,7 @@ describe("content-addressed evidence storage (#535)", () => {
     });
     const res = await app.inject({
       method: "POST",
-      url: `/commitments/${contractId}/evidence`,
+      url: `/v1/commitments/${contractId}/evidence`,
       payload: {
         submitterPublicKey: buyer.publicKey(),
         kind: "file",

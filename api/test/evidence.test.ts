@@ -82,7 +82,7 @@ async function submit(
   });
   return app.inject({
     method: "POST",
-    url: `/commitments/${contractId}/evidence`,
+    url: `/v1/commitments/${contractId}/evidence`,
     payload: {
       submitterPublicKey: kp.publicKey(),
       ...body(content),
@@ -102,7 +102,7 @@ function readHeaders(kp: Keypair, contractId: string, timestamp = String(Date.no
 }
 
 async function timeline(kp: Keypair, contractId: string) {
-  return app.inject({ method: "GET", url: `/commitments/${contractId}/evidence/timeline`, headers: readHeaders(kp, contractId) });
+  return app.inject({ method: "GET", url: `/v1/commitments/${contractId}/evidence/timeline`, headers: readHeaders(kp, contractId) });
 }
 
 const note = (text: string): EvidenceContent => ({ kind: "note", note: text });
@@ -159,7 +159,7 @@ describe("dispute evidence (issue #579)", () => {
 
     const file = await app.inject({
       method: "GET",
-      url: `/commitments/${contractId}/evidence/${r3.json().id}/file`,
+      url: `/v1/commitments/${contractId}/evidence/${r3.json().id}/file`,
       headers: readHeaders(warehouse, contractId),
     });
     expect(file.statusCode).toBe(200);
@@ -190,7 +190,7 @@ describe("dispute evidence (issue #579)", () => {
       const { buyer, contractId } = setup();
       const id = (await submit(buyer, contractId, note("original"))).json().id;
       for (const method of ["PUT", "PATCH", "DELETE"] as const) {
-        const res = await app.inject({ method, url: `/commitments/${contractId}/evidence/${id}`, payload: { note: "edited" } });
+        const res = await app.inject({ method, url: `/v1/commitments/${contractId}/evidence/${id}`, payload: { note: "edited" } });
         expect(res.statusCode).toBe(404);
       }
     });
@@ -230,8 +230,8 @@ describe("dispute evidence (issue #579)", () => {
       const issuedAt = now();
       const message = evidenceMessage(contractId, issuedAt, { kind: "note", contentSha256: contentSha256(note("once")), supersedes: null });
       const payload = { submitterPublicKey: buyer.publicKey(), kind: "note", note: "once", issuedAt, signature: signMessageForTest(buyer, message) };
-      expect((await app.inject({ method: "POST", url: `/commitments/${contractId}/evidence`, payload })).statusCode).toBe(201);
-      expect((await app.inject({ method: "POST", url: `/commitments/${contractId}/evidence`, payload })).statusCode).toBe(409);
+      expect((await app.inject({ method: "POST", url: `/v1/commitments/${contractId}/evidence`, payload })).statusCode).toBe(201);
+      expect((await app.inject({ method: "POST", url: `/v1/commitments/${contractId}/evidence`, payload })).statusCode).toBe(409);
     });
 
     it("an outsider, an arbiter (who reads but doesn't submit), and a commitment that isn't disputed", async () => {
@@ -248,7 +248,7 @@ describe("dispute evidence (issue #579)", () => {
         (
           await app.inject({
             method: "POST",
-            url: `/commitments/${contractId}/evidence`,
+            url: `/v1/commitments/${contractId}/evidence`,
             payload: { submitterPublicKey: buyer.publicKey(), issuedAt: now(), signature: "x", ...payload },
           })
         ).statusCode;
@@ -280,23 +280,23 @@ describe("dispute evidence (issue #579)", () => {
 
       const asOperator = await app.inject({
         method: "GET",
-        url: `/commitments/${contractId}/evidence/timeline`,
+        url: `/v1/commitments/${contractId}/evidence/timeline`,
         headers: { "x-operator-key": OPERATOR_KEY },
       });
       expect(asOperator.statusCode).toBe(200);
       expect(asOperator.json().viewer).toEqual({ address: null, role: "operator" });
 
       expect((await timeline(Keypair.random(), contractId)).statusCode).toBe(403);
-      expect((await app.inject({ method: "GET", url: `/commitments/${contractId}/evidence/timeline` })).statusCode).toBe(403);
+      expect((await app.inject({ method: "GET", url: `/v1/commitments/${contractId}/evidence/timeline` })).statusCode).toBe(403);
       const stale = String(Date.now() - 11 * 60_000);
       expect(
-        (await app.inject({ method: "GET", url: `/commitments/${contractId}/evidence/timeline`, headers: readHeaders(buyer, contractId, stale) }))
+        (await app.inject({ method: "GET", url: `/v1/commitments/${contractId}/evidence/timeline`, headers: readHeaders(buyer, contractId, stale) }))
           .statusCode,
       ).toBe(403);
       // A signature for one commitment doesn't open another.
       const other = StrKey.encodeContract(randomBytes(32));
       expect(
-        (await app.inject({ method: "GET", url: `/commitments/${other}/evidence/timeline`, headers: readHeaders(buyer, contractId) })).statusCode,
+        (await app.inject({ method: "GET", url: `/v1/commitments/${other}/evidence/timeline`, headers: readHeaders(buyer, contractId) })).statusCode,
       ).toBe(403);
     });
 
@@ -305,12 +305,12 @@ describe("dispute evidence (issue #579)", () => {
       const id = (await submit(buyer, contractId, { kind: "file", fileName: "a.txt", mediaType: "text/plain", bytes: Buffer.from("hi") })).json().id;
       const outsider = Keypair.random();
       expect(
-        (await app.inject({ method: "GET", url: `/commitments/${contractId}/evidence/${id}/file`, headers: readHeaders(outsider, contractId) }))
+        (await app.inject({ method: "GET", url: `/v1/commitments/${contractId}/evidence/${id}/file`, headers: readHeaders(outsider, contractId) }))
           .statusCode,
       ).toBe(403);
       const noteId = (await submit(buyer, contractId, note("not a file"))).json().id;
       expect(
-        (await app.inject({ method: "GET", url: `/commitments/${contractId}/evidence/${noteId}/file`, headers: readHeaders(buyer, contractId) }))
+        (await app.inject({ method: "GET", url: `/v1/commitments/${contractId}/evidence/${noteId}/file`, headers: readHeaders(buyer, contractId) }))
           .statusCode,
       ).toBe(404);
     });

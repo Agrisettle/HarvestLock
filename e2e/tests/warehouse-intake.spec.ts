@@ -32,7 +32,7 @@ test("intakes 50 bags offline and syncs them into one lot", async ({ page, conte
   await expect(page.getByText("Queued intakes (0)")).toBeVisible();
 
   const lots = await apiRequest<Array<{ crop: string; weightKg: number; bagCount: number }>>(
-    `/lots?crop=${encodeURIComponent(crop)}`,
+    `/v1/lots?crop=${encodeURIComponent(crop)}`,
   );
   expect(lots).toHaveLength(1);
   expect(lots[0]).toMatchObject({ crop, weightKg: 2500, bagCount: 50 });

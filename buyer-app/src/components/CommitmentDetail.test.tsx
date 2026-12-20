@@ -1,8 +1,22 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CommitmentDetail, primaryAction } from "./CommitmentDetail";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
+import type { ActionsState } from "../availableActions";
+import { actions, ready } from "../testActions";
+
+// The component asks the API what the wallet may do (issue #607). These
+// tests are about rendering, so the answer is injected per test instead of
+// going through fetch; the default is "nothing allowed".
+const actionState = vi.hoisted(() => ({ current: { state: "idle" } as ActionsState }));
+vi.mock("../availableActions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../availableActions")>()),
+  useAvailableActions: () => actionState.current,
+}));
+beforeEach(() => {
+  actionState.current = ready([]);
+});
 
 const baseCommitment: CommitmentDetailType = {
   status: "Locked",
@@ -113,25 +127,17 @@ describe("CommitmentDetail's shared formatting", () => {
 });
 
 describe("primaryAction", () => {
-  it("offers lock only for a Draft commitment when the connected wallet is the buyer", () => {
-    const draft = { ...baseCommitment, status: "Draft" };
-    expect(primaryAction(draft, baseCommitment.buyer)).toBe("lock");
-    expect(primaryAction(draft, baseCommitment.cooperative)).toBe(null);
-    expect(primaryAction(draft, null)).toBe(null);
+  it("offers lock when the API says lock is allowed", () => {
+    expect(primaryAction(actions(["lock"]))).toBe("lock");
   });
 
-  it("offers settle for a Delivered commitment to ANY connected wallet, not just the buyer", () => {
-    // settle() has no require_auth() in lib.rs -- genuinely permissionless,
-    // so this deliberately checks a non-buyer, non-cooperative address too.
-    const delivered = { ...baseCommitment, status: "Delivered" };
-    expect(primaryAction(delivered, baseCommitment.buyer)).toBe("settle");
-    expect(primaryAction(delivered, "GSOMEONE_ELSE_ENTIRELY")).toBe("settle");
-    expect(primaryAction(delivered, null)).toBe(null); // still needs *some* signer to pay the fee
+  it("offers settle when the API says settle is allowed", () => {
+    expect(primaryAction(actions(["settle"]))).toBe("settle");
   });
 
-  it("offers nothing for a status neither lock nor settle applies to", () => {
-    const locked = { ...baseCommitment, status: "Locked" };
-    expect(primaryAction(locked, baseCommitment.buyer)).toBe(null);
+  it("offers nothing when neither is allowed, or when there is no answer yet", () => {
+    expect(primaryAction(actions(["cancel", "flag_dispute"]))).toBe(null);
+    expect(primaryAction(null)).toBe(null);
   });
 });
 
@@ -142,18 +148,21 @@ describe("CommitmentDetail's action button", () => {
   });
 
   it("shows 'Lock deposit' for a Draft commitment when connected as the buyer", () => {
+    actionState.current = ready(["lock"]);
     const draft = { ...baseCommitment, status: "Draft" };
     render(<CommitmentDetail commitment={draft} contractId="CXXX" {...noopProps} walletAddress={baseCommitment.buyer} />);
     expect(screen.getByRole("button", { name: "Lock deposit" })).toBeInTheDocument();
   });
 
   it("shows 'Settle' for a Delivered commitment when any wallet is connected", () => {
+    actionState.current = ready(["settle"]);
     const delivered = { ...baseCommitment, status: "Delivered" };
     render(<CommitmentDetail commitment={delivered} contractId="CXXX" {...noopProps} walletAddress="GANY_CONNECTED_WALLET" />);
     expect(screen.getByRole("button", { name: "Settle" })).toBeInTheDocument();
   });
 
   it("calls onAction('lock') when the Lock button is clicked", async () => {
+    actionState.current = ready(["lock"]);
     const draft = { ...baseCommitment, status: "Draft" };
     const onAction = vi.fn();
     const user = userEvent.setup();
@@ -165,6 +174,7 @@ describe("CommitmentDetail's action button", () => {
   });
 
   it("shows 'Locking…' and disables the button while in flight", () => {
+    actionState.current = ready(["lock"]);
     const draft = { ...baseCommitment, status: "Draft" };
     render(
       <CommitmentDetail
@@ -193,6 +203,7 @@ describe("CommitmentDetail's action button", () => {
 
 describe("CommitmentDetail keyboard navigation & accessibility (Issue #69)", () => {
   it("renders action button with type='button' and aria-busy when in flight", () => {
+    actionState.current = ready(["lock"]);
     const draft = { ...baseCommitment, status: "Draft" };
     const { rerender } = render(
       <CommitmentDetail
@@ -269,6 +280,7 @@ describe("CommitmentDetail color contrast & ARIA labeling (Issue #70)", () => {
   });
 
   it("ensures all controls have accessible names", () => {
+    actionState.current = ready(["lock"]);
     const draft = { ...baseCommitment, status: "Draft" };
     render(
       <CommitmentDetail

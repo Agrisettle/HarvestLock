@@ -268,7 +268,7 @@ export async function evidenceRoutes(app: FastifyInstance, opts: EvidenceRouteOp
       }
       const expiresAt = nowSecs() + downloadUrlTtlSecs;
       const signature = signDownloadToken(downloadSecret, contractId, evidenceId, expiresAt);
-      const path = `/commitments/${contractId}/evidence/${evidenceId}/file?expires=${expiresAt}&signature=${signature}`;
+      const path = `/v1/commitments/${contractId}/evidence/${evidenceId}/file?expires=${expiresAt}&signature=${signature}`;
       const host = req.headers.host ?? "localhost:3000";
       const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] ?? req.protocol ?? "http";
       const base = process.env.PUBLIC_API_URL?.replace(/\/+$/, "") ?? `${proto}://${host}`;

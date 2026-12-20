@@ -2,8 +2,10 @@ import type { PoolClient } from "pg";
 import { pool } from "./db/pool.js";
 import type { Commitment } from "./stellar/client.js";
 import { ConfigurationError } from "./errors.js";
-import { renderSms, isSmsLocale, type SmsEventKey, type SmsLocale } from "./sms/templates.js";
+import { renderSms, isSmsLocale, shareBpsToPercent, type SmsEventKey, type SmsLocale } from "./sms/templates.js";
 import { normalizeNigerianPhone, type SmsProvider } from "./sms/provider.js";
+import { whatsAppProviderFromEnv, WHATSAPP_TEMPLATE_NAMES, type WhatsAppProvider } from "./whatsapp/provider.js";
+import type { RecordedAllocationMember } from "./db/allocationMembers.js";
 
 /**
  * SMS notifications to allocated member farmers (issue #7, PRD §6/§13:
@@ -44,6 +46,10 @@ const STALE_CLAIM_INTERVAL = "5 minutes";
 export interface NotificationConfig {
   provider: SmsProvider;
   locale: SmsLocale;
+  /** #548: tried first for members whose allocation_members.channel is 'whatsapp'; falls back to `provider` on failure. */
+  whatsAppProvider?: WhatsAppProvider;
+  /** #547/#551: the USSD dial string members are told to use to verify their share. */
+  ussdShortCode?: string;
 }
 
 export function smsLocaleFromEnv(env: NodeJS.ProcessEnv = process.env): SmsLocale {
@@ -52,6 +58,18 @@ export function smsLocaleFromEnv(env: NodeJS.ProcessEnv = process.env): SmsLocal
     throw new ConfigurationError(`SMS_LOCALE must be one of en, yo, ha, ig; got "${locale}"`);
   }
   return locale;
+}
+
+/**
+ * The USSD dial string quoted in the entitlement SMS (#551) and answered
+ * by src/ussd/session.ts (#547). Unlike the SMS/WhatsApp provider env
+ * vars, a sensible pilot default is used rather than failing boot: this
+ * string is operator-facing copy, not a secret or a gateway credential,
+ * so the worse failure mode (an SMS that never arrives at all, over a
+ * placeholder code) only matters once a real aggregator code is assigned.
+ */
+export function ussdShortCodeFromEnv(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.USSD_SHORT_CODE ?? "*384*20#").trim();
 }
 
 interface CandidateEvent {
@@ -165,6 +183,62 @@ async function candidateEvents(
   return out;
 }
 
+/**
+ * Issue #551: queues one `allocation_recorded` SMS per newly-recorded
+ * member, each with their own share and PIN -- unlike every other event
+ * here, this isn't a broadcast to all of a contract's members from one
+ * shared event row, so each member gets their own `sms_events` row
+ * (`occurrence` = their position in this batch) with exactly one
+ * `sms_messages` row under it. Safe to call once per
+ * recordAllocationMembers call only: there is no dedup key here against
+ * calling it twice for the same members (recordAllocationMembers itself
+ * is called at most once per contract, from a single on-chain
+ * set_allocation landing).
+ */
+export async function queueAllocationRecordedMessages(
+  contractId: string,
+  members: RecordedAllocationMember[],
+  locale: SmsLocale,
+  ussdShortCode: string,
+): Promise<number> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    let queued = 0;
+    for (const [i, member] of members.entries()) {
+      const occurrence = i + 1;
+      const event = await client.query<{ id: string }>(
+        `INSERT INTO sms_events (contract_id, event_key, occurrence, suppressed)
+         VALUES ($1, 'allocation_recorded', $2, false)
+         ON CONFLICT (contract_id, event_key, occurrence) DO NOTHING
+         RETURNING id`,
+        [contractId, occurrence],
+      );
+      const eventRow = event.rows[0];
+      if (!eventRow) continue;
+      const body = renderSms(locale, "allocation_recorded", {
+        sharePercent: shareBpsToPercent(member.shareBps),
+        ussdCode: ussdShortCode,
+        pin: member.pin,
+      });
+      const inserted = await client.query(
+        `INSERT INTO sms_messages (event_id, allocation_member_id, locale, body)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (event_id, allocation_member_id) DO NOTHING`,
+        [eventRow.id, member.id, locale, body],
+      );
+      queued += inserted.rowCount ?? 0;
+    }
+    await client.query("COMMIT");
+    return queued;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 export interface DeliveryResult {
   sent: number;
   retrying: number;
@@ -188,13 +262,15 @@ export interface DeliveryResult {
  */
 export async function deliverPendingMessages(
   provider: SmsProvider,
-  opts: { contractId?: string; limit?: number } = {},
+  opts: { contractId?: string; limit?: number; whatsAppProvider?: WhatsAppProvider } = {},
 ): Promise<DeliveryResult> {
   const claimed = await pool.query<{
     id: string;
     attempts: number;
     body: string;
     phone_number: string | null;
+    channel: string;
+    event_key: string;
   }>(
     `WITH claim AS (
        SELECT m.id FROM sms_messages m
@@ -208,9 +284,9 @@ export async function deliverPendingMessages(
      )
      UPDATE sms_messages m
      SET status = 'sending', attempts = m.attempts + 1, claimed_at = now()
-     FROM claim, allocation_members am
-     WHERE m.id = claim.id AND am.id = m.allocation_member_id
-     RETURNING m.id, m.attempts, m.body, am.phone_number`,
+     FROM claim, allocation_members am, sms_events e
+     WHERE m.id = claim.id AND am.id = m.allocation_member_id AND e.id = m.event_id
+     RETURNING m.id, m.attempts, m.body, am.phone_number, am.channel, e.event_key`,
     [opts.contractId ?? null, opts.limit ?? 50],
   );
 
@@ -228,6 +304,24 @@ export async function deliverPendingMessages(
       await finish(msg.id, "skipped", { lastError: "phone number is not a recognisable Nigerian mobile number" });
       result.skipped++;
       continue;
+    }
+    // #548: WhatsApp is tried first for a member who prefers it, SMS
+    // otherwise or on WhatsApp failure -- a member who opted into
+    // WhatsApp still has to hear about a dispute even on a day their
+    // WhatsApp session/template send fails.
+    const whatsApp = msg.channel === "whatsapp" ? opts.whatsAppProvider : undefined;
+    const templateName = WHATSAPP_TEMPLATE_NAMES[msg.event_key];
+    if (whatsApp && templateName) {
+      try {
+        const { messageId } = await whatsApp.send(to, templateName, [msg.body]);
+        await finish(msg.id, "sent", { provider: whatsApp.name, providerMessageId: messageId });
+        result.sent++;
+        continue;
+      } catch {
+        // Fall through to the SMS attempt below; the WhatsApp failure
+        // itself is not recorded as this message's lastError unless the
+        // SMS fallback also fails (see the catch below).
+      }
     }
     try {
       const { messageId } = await provider.send(to, msg.body);
@@ -287,7 +381,7 @@ export async function notifyCommitmentObserved(
     );
     if (pending.rowCount === 0) return;
   }
-  void deliverPendingMessages(config.provider, { contractId }).catch((err: unknown) => {
+  void deliverPendingMessages(config.provider, { contractId, whatsAppProvider: config.whatsAppProvider }).catch((err: unknown) => {
     log.warn({ err }, "SMS delivery run failed");
   });
 }
@@ -297,7 +391,7 @@ export interface NotificationSummary {
   occurrence: number;
   suppressed: boolean;
   created_at: string;
-  messages: { pending: number; sending: number; sent: number; failed: number; skipped: number };
+  messages: { pending: number; sending: number; sent: number; delivered: number; dlr_failed: number; failed: number; skipped: number };
 }
 
 /**
@@ -331,7 +425,7 @@ export async function getNotificationSummary(contractId: string): Promise<Notifi
         occurrence: r.occurrence,
         suppressed: r.suppressed,
         created_at: r.created_at.toISOString(),
-        messages: { pending: 0, sending: 0, sent: 0, failed: 0, skipped: 0 },
+        messages: { pending: 0, sending: 0, sent: 0, delivered: 0, dlr_failed: 0, failed: 0, skipped: 0 },
       };
       byEvent.set(key, entry);
     }

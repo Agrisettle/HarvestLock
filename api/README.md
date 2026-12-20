@@ -967,6 +967,29 @@ which the live end-to-end test caught as a failed assertion, not a crash.
 See `../TASKS.md` for the full, current backlog and `../HANDOFF.md` for
 project-wide state.
 
+## Tracing
+
+OpenTelemetry traces across Fastify, Soroban RPC (`stellar.simulate`,
+`stellar.submit` → `stellar.poll`, a span per RPC call, retries and
+failover as events), outbound HTTP and Postgres (issue #587). It is off
+unless an exporter is configured, e.g. `OTEL_EXPORTER_OTLP_ENDPOINT`;
+`src/instrument.ts` is loaded with `node --import` by `npm start`. While
+on, logs carry `trace_id`, and responses carry `x-trace-id` (and
+`traceId` in error bodies). Local Jaeger steps are in
+[`../docs/tracing.md`](../docs/tracing.md).
+
+## Background jobs
+
+Payouts, reconciliation and nightly maintenance run as durable jobs in
+Postgres (`src/jobs/`, migration `022_jobs.sql`, issue #588), claimed by a
+separate worker process (`npm run worker`; `harvestlock-worker` in
+`render.yaml`). A job interrupted by a deploy or crash is retried once its
+lease expires. Failures back off exponentially, and a job out of attempts
+is kept as dead for the operator: `GET /v1/admin/jobs`,
+`GET /v1/admin/jobs/summary` and `POST /v1/admin/jobs/:id/retry` (operator key).
+See [`../docs/job-queue.md`](../docs/job-queue.md). `test/jobs.test.ts`
+needs Postgres.
+
 ## Member payouts
 
 `SDP_MODE` is `off`, `sandbox` or `live` (see `.env.example`). `live` implements
@@ -1004,12 +1027,17 @@ The operator sends `x-operator-key`. A cooperative (a `G...` account) signs
 `HarvestLock:payouts:<contractId>:<ms timestamp>` with SEP-53 and sends
 `x-timestamp` and `x-signature`.
 
-Two scheduled commands do the work; neither is scheduled by `render.yaml`:
+Two jobs do the work. The background worker (`npm run worker`, the
+`harvestlock-worker` service in `render.yaml`, [`../docs/job-queue.md`](../docs/job-queue.md))
+schedules both while `SDP_MODE` isn't `off`. Each can also be run by hand:
 
-- `npm run payouts -- run` (every few minutes): send, poll, retry after 1 h, 6 h
-  and 24 h, remind unclaimed members every 2 days, escalate.
-- `npm run payouts -- reconcile` (daily): compare chain, provider and records,
-  store a report and exit non-zero with an `ALERT` line on any mismatch.
+- `payouts.run`, or `npm run payouts -- run` (every `PAYOUTS_EVERY_MINUTES`,
+  default 5): send, poll, retry after 1 h, 6 h and 24 h, remind unclaimed
+  members every 2 days, escalate.
+- `payouts.reconcile`, or `npm run payouts -- reconcile` (daily): compare chain,
+  provider and records, and store a report. Any mismatch logs an `ALERT` line;
+  by hand the command also exits non-zero. A commitment whose reconciliation
+  couldn't run fails the job, so the queue retries it with backoff.
 
 Payout states: `pending`, `paid`, `failed`, `unclaimed`, `reissued`, `returned`,
 `paid_cash`. Every move is written to `payout_transitions`. Escalation flags the

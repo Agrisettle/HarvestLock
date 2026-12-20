@@ -63,3 +63,42 @@ services:
         sync: false
       - key: OPERATOR_API_KEY
         sync: false
+
+  # Background jobs (issue #588, docs/job-queue.md): payouts, reconciliation,
+  # nightly maintenance. Its own service, so it scales and deploys separately
+  # from the API; a job interrupted by a deploy is retried by the next worker
+  # once its lease expires. Render has no free plan for background workers,
+  # hence `starter`. Raise numInstances (or JOB_CONCURRENCY) to scale it:
+  # workers share the queue through Postgres row locks, never doubling a job.
+  - type: worker
+    name: harvestlock-worker
+    runtime: node
+    rootDir: api
+    plan: starter
+    numInstances: 1
+    buildCommand: npm ci && npm run build
+    startCommand: npm run worker:prod
+    envVars:
+      # Same database and network as the API; set the secrets in the
+      # dashboard (Environment tab on harvestlock-worker), never here.
+      - key: DATABASE_URL
+        sync: false
+      - key: STELLAR_NETWORK
+        value: testnet
+      - key: STELLAR_RPC_URL
+        value: https://soroban-testnet.stellar.org
+      - key: STELLAR_NETWORK_PASSPHRASE
+        value: "Test SDF Network ; September 2015"
+      - key: SDP_MODE
+        value: "off"
+      - key: SDP_BASE_URL
+        sync: false
+      - key: SDP_API_KEY
+        sync: false
+      # Nightly maintenance only runs when both are set (src/jobs/handlers.ts).
+      - key: RECEIPT_SECRET
+        sync: false
+      - key: ANCHOR_TESTNET_SECRET
+        sync: false
+      - key: JOB_CONCURRENCY
+        value: "2"

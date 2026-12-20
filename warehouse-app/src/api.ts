@@ -1,3 +1,4 @@
+import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
@@ -148,6 +149,12 @@ export function getCommitment(contractId: string): Promise<CommitmentDetail> {
   return get<CommitmentDetail>(`/commitments/${encodeURIComponent(contractId)}`);
 }
 
+export function getAvailableActions(contractId: string, party: string): Promise<AvailableActionsResponse> {
+  return get<AvailableActionsResponse>(
+    `/commitments/${encodeURIComponent(contractId)}/available-actions?party=${encodeURIComponent(party)}`,
+  );
+}
+
 /** Postgres-cached list — the only way to enumerate commitments, since the chain has no such query. */
 export function listCommitments(page?: { limit: number; offset: number }): Promise<CommitmentSummary[]> {
   const query = page ? `?limit=${page.limit}&offset=${page.offset}` : "";
@@ -221,7 +228,7 @@ export interface LotIntakeRequest {
 
 /** Creates one intake lot; replaying the same idempotencyKey returns the same lot. */
 export function createLot(intake: LotIntakeRequest): Promise<Lot> {
-  return post<Lot>("/lots", intake);
+  return post<Lot>("/v1/lots", intake);
 }
 
 /** Lists recorded lots, optionally filtered by commitment or warehouse. */
@@ -237,12 +244,12 @@ export function listLots(filters: {
   if (filters.unbound) params.set("unbound", "true");
   if (filters.crop) params.set("crop", filters.crop);
   const query = params.toString();
-  return get<Lot[]>(`/lots${query ? `?${query}` : ""}`);
+  return get<Lot[]>(`/v1/lots${query ? `?${query}` : ""}`);
 }
 
 /** Reads one lot by its lot ID (used by the QR scan-to-open flow). */
 export function getLot(lotId: string): Promise<Lot> {
-  return get<Lot>(`/lots/${encodeURIComponent(lotId)}`);
+  return get<Lot>(`/v1/lots/${encodeURIComponent(lotId)}`);
 }
 
 /** Builds unsigned `flag_dispute` XDR. `flagger` must be the commitment's buyer, cooperative, or warehouse operator (enforced on-chain) — single-signer, so unlike resolve_dispute this needs no multi-party staging. */

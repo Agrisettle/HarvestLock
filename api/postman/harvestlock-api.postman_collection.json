@@ -131,7 +131,7 @@
                 "initialize"
               ]
             },
-            "description": "Builds unsigned `initialize` XDR; the buyer signs it. Window bounds: `claimWindowSecs` 1 h\u201390 d, `remainderWindowSecs` 1 h\u201330 d, `deliveryWindowSecs` 1 d\u2013365 d. `oracleConfig` is optional: omit it or pass `null` for a plain deal. Saves `unsignedXdr`.",
+            "description": "Builds unsigned `initialize` XDR; the buyer signs it. Window bounds: `claimWindowSecs` 1 h–90 d, `remainderWindowSecs` 1 h–30 d, `deliveryWindowSecs` 1 d–365 d. `oracleConfig` is optional: omit it or pass `null` for a plain deal. Saves `unsignedXdr`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"buyer\": \"{{buyer}}\",\n  \"cooperative\": \"{{cooperative}}\",\n  \"warehouseOperator\": \"{{warehouse}}\",\n  \"token\": \"{{token}}\",\n  \"totalAmount\": \"1000000000\",\n  \"advance1Bps\": 1500,\n  \"advance2Bps\": 2000,\n  \"claimWindowSecs\": \"86400\",\n  \"remainderWindowSecs\": \"604800\",\n  \"deliveryWindowSecs\": \"10368000\",\n  \"contractedQuantity\": 1000,\n  \"gradePriceBps\": [\n    10000\n  ],\n  \"oracleConfig\": null,\n  \"sourcePublicKey\": \"{{buyer}}\"\n}",
@@ -942,7 +942,7 @@
                 "confirm-delivery"
               ]
             },
-            "description": "Builds unsigned `confirm_delivery` XDR (PRD \u00a77 shortfall/grade adjustment). Warehouse operator signs.",
+            "description": "Builds unsigned `confirm_delivery` XDR (PRD §7 shortfall/grade adjustment). Warehouse operator signs.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"deliveredQuantity\": 1000,\n  \"gradeIndex\": 0,\n  \"sourcePublicKey\": \"{{warehouse}}\"\n}",
@@ -1065,7 +1065,7 @@
     },
     {
       "name": "Staged multi-party signing",
-      "description": "Propose \u2192 each pending party signs its own auth entry (`signAuthEntry`, not `signTransaction`) \u2192 the proposer signs `ready_xdr` and submits it through `/transactions/submit` with `completeProposalId`. Poll the GET routes about every 10 seconds while waiting.",
+      "description": "Propose → each pending party signs its own auth entry (`signAuthEntry`, not `signTransaction`) → the proposer signs `ready_xdr` and submits it through `/transactions/submit` with `completeProposalId`. Poll the GET routes about every 10 seconds while waiting.",
       "item": [
         {
           "name": "Propose cancel",
@@ -1441,7 +1441,7 @@
     },
     {
       "name": "Oracle",
-      "description": "PRD \u00a716.3 oracle staleness bound.",
+      "description": "PRD §16.3 oracle staleness bound.",
       "item": [
         {
           "name": "Get oracle config",
@@ -1510,7 +1510,7 @@
     },
     {
       "name": "Buyer KYB",
-      "description": "Buyer onboarding via anchor verification (issue #11, src/kyb.ts). Challenge \u2192 sign in the buyer's own wallet \u2192 verify. Requires KYB_TRUSTED_ANCHORS; gating only applies with KYB_ENFORCEMENT=enforce.",
+      "description": "Buyer onboarding via anchor verification (issue #11, src/kyb.ts). Challenge → sign in the buyer's own wallet → verify. Requires KYB_TRUSTED_ANCHORS; gating only applies with KYB_ENFORCEMENT=enforce.",
       "item": [
         {
           "name": "Get KYB config",
@@ -1630,7 +1630,7 @@
     },
     {
       "name": "Submit",
-      "description": "Every write: build XDR \u2192 sign it with the party's own key \u2192 submit.",
+      "description": "Every write: build XDR → sign it with the party's own key → submit.",
       "item": [
         {
           "name": "Submit signed transaction",
@@ -2234,6 +2234,536 @@
       ]
     },
     {
+      "name": "Cooperative invites",
+      "description": "Invite a cooperative to a commitment draft by link or SMS (issues #641-#643 follow-up).",
+      "item": [
+        {
+          "name": "Create invite",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invites",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invites"
+              ]
+            },
+            "description": "Creates an invite for a draft. The token in the response is the link's capability.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"draftId\": \"{{draftId}}\",\n  \"buyerAddress\": \"{{buyer}}\",\n  \"phoneNumber\": \"+2348000000001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.token) pm.collectionVariables.set(\"inviteToken\", body.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get invite",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invites/{{inviteToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invites",
+                "{{inviteToken}}"
+              ]
+            },
+            "description": "Public view of an invite. Never returns the invitee's phone number. 404 if unknown, 410 if expired or used."
+          }
+        },
+        {
+          "name": "Accept invite",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invites/{{inviteToken}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invites",
+                "{{inviteToken}}",
+                "accept"
+              ]
+            },
+            "description": "The invited cooperative accepts and is attached to the draft.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cooperativeAddress\": \"{{cooperative}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Available actions, calendar and drafts (issues #605-#608)",
+      "description": "What a wallet may do now (#607), per-party deadline calendar feeds (#608) and server-side wizard drafts (#605).",
+      "item": [
+        {
+          "name": "Get available actions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/available-actions?party={{buyer}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "available-actions"
+              ],
+              "query": [
+                {
+                  "key": "party",
+                  "value": "{{buyer}}"
+                }
+              ]
+            },
+            "description": "Which actions the given party may take on this commitment right now, each with a plain-language reason when it may not. `source` is `contract` when the contract answered and `api-fallback` when the API's reference rules did."
+          }
+        },
+        {
+          "name": "Create calendar feed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/calendar-feeds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "calendar-feeds"
+              ]
+            },
+            "description": "Creates a revocable, unguessable calendar feed URL token for a party's on-chain deadlines.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"party\": \"{{buyer}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.token) pm.collectionVariables.set(\"calendarToken\", body.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Revoke calendar feed",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/calendar-feeds/{{calendarToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "calendar-feeds",
+                "{{calendarToken}}"
+              ]
+            },
+            "description": "Revokes the feed token; the feed URL stops working."
+          }
+        },
+        {
+          "name": "Get calendar feed (.ics)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/calendar/{{calendarToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "calendar",
+                "{{calendarToken}}"
+              ]
+            },
+            "description": "The iCalendar feed itself. Deadlines are public chain data; the token only keeps the URL unguessable and revocable."
+          }
+        },
+        {
+          "name": "Create draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/drafts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "drafts"
+              ]
+            },
+            "description": "Saves a commitment-wizard draft. The returned id is the capability to read, update or delete it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"owner\": \"{{buyer}}\",\n  \"data\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.id) pm.collectionVariables.set(\"draftId\", body.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get draft",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/drafts/{{draftId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "drafts",
+                "{{draftId}}"
+              ]
+            },
+            "description": "Reads a saved draft by id."
+          }
+        },
+        {
+          "name": "Update draft",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/drafts/{{draftId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "drafts",
+                "{{draftId}}"
+              ]
+            },
+            "description": "Replaces a draft's data.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete draft",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/drafts/{{draftId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "drafts",
+                "{{draftId}}"
+              ]
+            },
+            "description": "Deletes a draft."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Exposure limits",
+      "description": "Buyer-defined concentration limits (#555).",
+      "item": [
+        {
+          "name": "Create or update a limit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits"
+              ]
+            },
+            "description": "Creates or updates a concentration limit for a cooperative, region, or crop.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"cooperative\",\n  \"scopeValue\": \"GXXXX...\",\n  \"limitAmount\": \"1000000000\",\n  \"mode\": \"warn\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List limits",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits"
+              ]
+            },
+            "description": "Lists every configured concentration limit."
+          }
+        },
+        {
+          "name": "Delete a limit",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits",
+                ":id"
+              ]
+            },
+            "description": "Deletes a concentration limit by id."
+          }
+        },
+        {
+          "name": "Check exposure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits/check",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits",
+                "check"
+              ]
+            },
+            "description": "Checks a prospective commitment against configured limits before the buyer signs. Returns breaches and whether any is block-mode.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cooperativeAddress\": \"GXXXX...\",\n  \"region\": \"Kano\",\n  \"crop\": \"cocoa\",\n  \"amount\": \"500000000\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Record exposure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exposure-limits/record",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exposure-limits",
+                "record"
+              ]
+            },
+            "description": "Records a commitment amount toward future exposure checks, once its initialize transaction has been submitted.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cooperativeAddress\": \"GXXXX...\",\n  \"region\": \"Kano\",\n  \"crop\": \"cocoa\",\n  \"amount\": \"500000000\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Background jobs",
+      "description": "The job queue's operator view (issue #588, docs/job-queue.md). Needs the operator key.",
+      "item": [
+        {
+          "name": "Job summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-operator-key",
+                "value": "{{operatorKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/jobs/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "jobs",
+                "summary"
+              ]
+            },
+            "description": "Counts per job and status."
+          }
+        },
+        {
+          "name": "List dead jobs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-operator-key",
+                "value": "{{operatorKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/jobs?status=dead&limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "jobs"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "dead"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "description": "status may be queued, running, succeeded or dead (the default); name filters by job."
+          }
+        },
+        {
+          "name": "Retry a dead job",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-operator-key",
+                "value": "{{operatorKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/jobs/{{jobId}}/retry",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "jobs",
+                "{{jobId}}",
+                "retry"
+              ]
+            },
+            "description": "Back to the queue with fresh attempts."
+          }
+        }
+      ]
+    },
+    {
       "name": "Create an intake lot",
       "request": {
         "method": "POST",
@@ -2497,6 +3027,16 @@
       "key": "evidenceId",
       "value": "",
       "description": "An evidence id from Submit evidence or the timeline, for Download an evidence file."
+    },
+    {
+      "key": "operatorKey",
+      "value": "",
+      "description": "OPERATOR_API_KEY, for operator-only requests. Never commit a real one."
+    },
+    {
+      "key": "jobId",
+      "value": "",
+      "description": "A job id from List dead jobs, for Retry a dead job."
     }
   ]
 }

@@ -2,6 +2,7 @@ import { Address, Contract, Operation, TransactionBuilder, BASE_FEE, rpc, xdr } 
 import { server, networkPassphrase } from "./rpc.js";
 import { withRetry } from "./retry.js";
 import { contractErrorFromSimulation } from "../errors.js";
+import { withSpan } from "../telemetry.js";
 
 /**
  * Builds the pieces needed to stage a multi-party contract call (`cancel`
@@ -101,7 +102,9 @@ export async function buildMultiPartyProposal(opts: {
     .setTimeout(60)
     .build();
 
-  const sim = await withRetry(() => server.simulateTransaction(tx));
+  const sim = await withSpan("stellar.simulate", { "stellar.contract": opts.contractId, "stellar.method": opts.method, "stellar.multi_party": true }, () =>
+    withRetry(() => server.simulateTransaction(tx)),
+  );
   if (rpc.Api.isSimulationError(sim)) {
     // Same typed rejection the single-signer build path uses: a cancel /
     // reassign / resolve proposal rejected by the state machine is a 409

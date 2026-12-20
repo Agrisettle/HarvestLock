@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
+import { allActions, noActions } from "../testActions";
 import type { CommitmentDetail } from "../api";
 import * as wallet from "../wallet";
 import { expectNoA11yViolations } from "../a11y";
@@ -79,7 +80,7 @@ describe("AllocationLedgerSection", () => {
   it("shows the confirmed-unset state to a non-cooperative viewer without offering the form", async () => {
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} />,
+      <AllocationLedgerSection actions={noActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} />,
     );
     expect(await screen.findByText("No allocation ledger has been recorded yet.")).toBeInTheDocument();
     expect(screen.queryByText("Record member allocation")).not.toBeInTheDocument();
@@ -89,7 +90,7 @@ describe("AllocationLedgerSection", () => {
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
     const locked = { ...baseCommitment, status: "Locked" };
     render(
-      <AllocationLedgerSection commitment={locked} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={noActions()} commitment={locked} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     expect(await screen.findByText("No allocation ledger has been recorded yet.")).toBeInTheDocument();
     expect(screen.queryByText("Record member allocation")).not.toBeInTheDocument();
@@ -98,7 +99,7 @@ describe("AllocationLedgerSection", () => {
   it("shows a loading state while the ledger request is pending", () => {
     fetchMock.mockReturnValueOnce(new Promise<Response>(() => {}));
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     expect(screen.getByRole("status")).toHaveTextContent("Loading allocation ledger");
   });
@@ -107,7 +108,7 @@ describe("AllocationLedgerSection", () => {
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const user = userEvent.setup();
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to load allocation ledger for CXXX/);
@@ -121,7 +122,7 @@ describe("AllocationLedgerSection", () => {
   it("does not treat a malformed response as a confirmed empty ledger", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({}));
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -134,7 +135,7 @@ describe("AllocationLedgerSection", () => {
   it("shows the record-allocation form for the cooperative pre-lock when no ledger has been set", async () => {
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     expect(await screen.findByText("Record member allocation")).toBeInTheDocument();
   });
@@ -149,7 +150,7 @@ describe("AllocationLedgerSection", () => {
         ],
       }),
     );
-    const { container } = render(<AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={null} />);
+    const { container } = render(<AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={null} />);
 
     expect(await screen.findByText("Allocation ledger")).toBeInTheDocument();
     expect(screen.getByText("60.00%")).toBeInTheDocument();
@@ -162,7 +163,7 @@ describe("AllocationLedgerSection", () => {
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
     const user = userEvent.setup();
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     await screen.findByText("Record member allocation");
 
@@ -193,7 +194,7 @@ describe("AllocationLedgerSection", () => {
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
     const user = userEvent.setup();
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     await screen.findByText("Record member allocation");
 
@@ -226,7 +227,7 @@ describe("AllocationLedgerSection", () => {
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
     const user = userEvent.setup();
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     await screen.findByText("Record member allocation");
 
@@ -248,7 +249,7 @@ describe("AllocationLedgerSection", () => {
     fetchMock.mockResolvedValueOnce(allocationNotSetResponse());
     const user = userEvent.setup();
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     await screen.findByText("Record member allocation");
 
@@ -279,7 +280,7 @@ describe("AllocationLedgerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     await screen.findByText("Record member allocation");
 
@@ -313,7 +314,7 @@ describe("AllocationLedgerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <AllocationLedgerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
+      <AllocationLedgerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.cooperative} />,
     );
     await screen.findByText("Record member allocation");
 
