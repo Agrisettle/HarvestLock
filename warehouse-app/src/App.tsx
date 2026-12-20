@@ -195,8 +195,6 @@ export default function App() {
 
       <main id="main-content" tabIndex={-1}>
         {route.view === "intake" && <IntakePanel />}
-
-      <main>
         {walletError && <div className="error-banner">{walletError}</div>}
 
         <form

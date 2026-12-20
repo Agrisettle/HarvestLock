@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
+import { actionsOf, useAvailableActions } from "../availableActions";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
@@ -7,6 +8,9 @@ import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
 import { VoucherElectionSection } from "./VoucherElectionSection";
 import { AddressChip } from "./AddressChip";
+import { FxScenarioSection } from "./FxScenarioSection";
+import { SeasonContextSection } from "./SeasonContextSection";
+import { ActionReasons } from "./ActionReasons";
 import { formatTokenAmount } from "../amount";
 import { useI18n, type Translate, type TranslatePlural } from "../i18n";
 
@@ -63,6 +67,8 @@ export function CommitmentDetail({
   onDisputeChanged: () => void;
 }) {
   const { t, tPlural, intlLocale } = useI18n();
+  const actionsState = useAvailableActions(contractId, walletAddress, commitment);
+  const actions = actionsOf(actionsState);
   const [showVoucherElections, setShowVoucherElections] = useState(false);
   const deadlineFormatter = useMemo(
     () =>
@@ -130,7 +136,7 @@ export function CommitmentDetail({
         actions={actions}
         onDisputeChanged={onDisputeChanged}
       />
-      <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
+      <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} />
       {isCooperative && (
         <button type="button" onClick={() => setShowVoucherElections((current) => !current)}>
           {showVoucherElections ? "Hide voucher elections" : "Cash/voucher elections"}

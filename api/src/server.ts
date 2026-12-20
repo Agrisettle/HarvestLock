@@ -2316,9 +2316,6 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
     return statement;
   });
-    },
-    { prefix: "/v1" },
-  );
 
   registerAdminRoutes(app);
 
