@@ -62,7 +62,7 @@ export default defineConfig({
         // cached (this dashboard shows live chain/DB state; a stale
         // cached commitment status would be actively misleading, worse
         // than an honest "you're offline" failure).
-        globPatterns: ["**/*.{js,css,html,png,svg}"],
+        globPatterns: ["**/*.{js,css,html,png,svg,wav,mp3}"],
       },
     }),
   ],
