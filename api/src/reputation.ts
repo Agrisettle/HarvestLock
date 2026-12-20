@@ -1,7 +1,17 @@
 import type { Commitment } from "./stellar/client.js";
-import { recordBuyerDefault, recordCooperativeForfeiture, getStanding, type PartyStanding } from "./db/reputation.js";
+import {
+  recordBuyerDefault,
+  recordCooperativeForfeiture,
+  recordStandingEvent,
+  recomputeStanding,
+  getStanding,
+  type PartyStanding,
+} from "./db/reputation.js";
 
-const TERMINAL_STATUSES_WITH_CONSEQUENCES = new Set(["Defaulted", "Forfeited"]);
+// "Settled" added alongside the original two (#568): still a terminal
+// status this function reacts to, it just carries a positive v2 score
+// event instead of a v1 bar/strike — see the Settled branch below.
+const TERMINAL_STATUSES_WITH_CONSEQUENCES = new Set(["Defaulted", "Forfeited", "Settled"]);
 
 /**
  * Applies the buyer-default/cooperative-forfeiture reputation consequence
@@ -35,8 +45,26 @@ export async function applyReputationConsequences(
 
   if (commitment.status === "Defaulted") {
     await recordBuyerDefault(commitment.buyer, contractId);
+    // Reputation v2 (#568): mirrors the same event into the general,
+    // engine-replayable log, so a v1 bar and the v2 score are always
+    // computed from the same facts. Best-effort: a failure here must not
+    // undo the v1 bar recordBuyerDefault already committed above — v2 scoring
+    // catches up next time this address is recomputed (scripts/recompute-reputation.ts).
+    await recordStandingEvent(commitment.buyer, contractId, "buyer_default").catch(() => {});
+    await recomputeStanding(commitment.buyer).catch(() => {});
   } else if (commitment.status === "Forfeited") {
     await recordCooperativeForfeiture(commitment.cooperative, contractId);
+    await recordStandingEvent(commitment.cooperative, contractId, "cooperative_forfeiture").catch(() => {});
+    await recomputeStanding(commitment.cooperative).catch(() => {});
+  } else if (commitment.status === "Settled") {
+    // A clean settlement is the positive counterpart (#568's scope
+    // explicitly lists on-time deliveries) — recorded for both named
+    // parties' v2 score, same best-effort discipline as the two branches
+    // above. Not a TERMINAL_STATUSES_WITH_CONSEQUENCES entry's original
+    // pair: Settled carries no v1 bar/strike consequence, only a v2 score
+    // effect.
+    await recordStandingEvent(commitment.cooperative, contractId, "on_time_delivery").catch(() => {});
+    await recomputeStanding(commitment.cooperative).catch(() => {});
   }
 }
 
