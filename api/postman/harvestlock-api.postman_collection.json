@@ -1963,6 +1963,127 @@
                     }
                 }
             ]
+        },
+        {
+            "name": "Exposure limits",
+            "description": "Buyer-defined concentration limits (#555).",
+            "item": [
+            {
+                "name": "Create or update a limit",
+                "request": {
+                    "method": "POST",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "body": {
+                        "mode": "raw",
+                        "raw": "{\n  \"scopeType\": \"cooperative\",\n  \"scopeValue\": \"GXXXX...\",\n  \"limitAmount\": \"1000000000\",\n  \"mode\": \"warn\"\n}"
+                    },
+                    "url": {
+                        "raw": "{{baseUrl}}/exposure-limits",
+                        "host": [
+                            "{{baseUrl}}"
+                        ],
+                        "path": [
+                            "exposure-limits"
+                        ]
+                    },
+                    "description": "Creates or updates a concentration limit for a cooperative, region, or crop."
+                }
+            },
+            {
+                "name": "List limits",
+                "request": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                        "raw": "{{baseUrl}}/exposure-limits",
+                        "host": [
+                            "{{baseUrl}}"
+                        ],
+                        "path": [
+                            "exposure-limits"
+                        ]
+                    },
+                    "description": "Lists every configured concentration limit."
+                }
+            },
+            {
+                "name": "Delete a limit",
+                "request": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                        "raw": "{{baseUrl}}/exposure-limits/:id",
+                        "host": [
+                            "{{baseUrl}}"
+                        ],
+                        "path": [
+                            "exposure-limits",
+                            ":id"
+                        ]
+                    },
+                    "description": "Deletes a concentration limit by id."
+                }
+            },
+            {
+                "name": "Check exposure",
+                "request": {
+                    "method": "POST",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "body": {
+                        "mode": "raw",
+                        "raw": "{\n  \"cooperativeAddress\": \"GXXXX...\",\n  \"region\": \"Kano\",\n  \"crop\": \"cocoa\",\n  \"amount\": \"500000000\"\n}"
+                    },
+                    "url": {
+                        "raw": "{{baseUrl}}/exposure-limits/check",
+                        "host": [
+                            "{{baseUrl}}"
+                        ],
+                        "path": [
+                            "exposure-limits",
+                            "check"
+                        ]
+                    },
+                    "description": "Checks a prospective commitment against configured limits before the buyer signs. Returns breaches and whether any is block-mode."
+                }
+            },
+            {
+                "name": "Record exposure",
+                "request": {
+                    "method": "POST",
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "body": {
+                        "mode": "raw",
+                        "raw": "{\n  \"cooperativeAddress\": \"GXXXX...\",\n  \"region\": \"Kano\",\n  \"crop\": \"cocoa\",\n  \"amount\": \"500000000\"\n}"
+                    },
+                    "url": {
+                        "raw": "{{baseUrl}}/exposure-limits/record",
+                        "host": [
+                            "{{baseUrl}}"
+                        ],
+                        "path": [
+                            "exposure-limits",
+                            "record"
+                        ]
+                    },
+                    "description": "Records a commitment amount toward future exposure checks, once its initialize transaction has been submitted."
+                }
+            }
+            ]
         }
     ],
     "variable": [
