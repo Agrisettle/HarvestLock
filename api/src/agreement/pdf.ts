@@ -106,7 +106,12 @@ export async function renderAgreementPdf(terms: CanonicalTerms, termsHash: strin
   y -= LINE_HEIGHT;
   drawLine(`${l.hashFooter}: ${termsHash}`, { font: bold, size: 9 });
 
-  return doc.save();
+  // useObjectStreams: false — pdf-lib's default compressed object/xref
+  // streams aren't readable by the much older pdfjs bundled inside
+  // pdf-parse (used by test/agreement.test.ts to extract text for the
+  // snapshot assertion), which otherwise intermittently throws
+  // InvalidPDFException on an otherwise well-formed PDF.
+  return doc.save({ useObjectStreams: false });
 }
 
 /** Simple greedy word wrap — the intro paragraph is the only long-form text on the page. */
