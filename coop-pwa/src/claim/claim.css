@@ -113,6 +113,56 @@ h1 {
   font: inherit;
   cursor: pointer;
 }
+.claim-section-title {
+  margin: 0 0 0.75rem;
+  font-size: 1.15rem;
+}
+.claim-form-stack,
+.claim-form {
+  display: grid;
+  gap: 0.65rem;
+}
+.claim-form label {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.claim-form input[type="tel"],
+.claim-form input[type="text"] {
+  min-height: 44px;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #5c6b62;
+  border-radius: 6px;
+  font: inherit;
+}
+.claim-primary-btn {
+  min-height: 48px;
+  padding: 0.65rem 1rem;
+  border: 1px solid #121a16;
+  border-radius: 6px;
+  background: #121a16;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.claim-primary-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.claim-fieldset {
+  border: 1px solid #5c6b62;
+  border-radius: 6px;
+  padding: 0.65rem;
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+}
+.claim-radio-option {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  font-weight: 400;
+}
 .sr-only {
   position: absolute;
   width: 1px;

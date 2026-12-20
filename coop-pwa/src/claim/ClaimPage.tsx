@@ -6,6 +6,7 @@ import {
   type ClaimKey,
   type ClaimLocale,
 } from "./claimI18n";
+import { PullClaimSection } from "./PullClaimSection";
 
 const API_URL: string =
   (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:3000";
@@ -33,6 +34,10 @@ export function tokenFromLocation(location: Pick<Location, "search" | "pathname"
   return match?.[1] ?? "";
 }
 
+export function contractIdFromLocation(location: Pick<Location, "search"> = window.location): string {
+  return (new URLSearchParams(location.search).get("contractId") ?? "").trim();
+}
+
 function trancheLabel(t: (key: ClaimKey) => string, tranche: ClaimData["tranche"]): string {
   return tranche === "advance1"
     ? t("tranche.advance1")
@@ -53,14 +58,20 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 export function ClaimPage({
   token,
   apiBaseUrl = API_URL,
+  mode,
+  contractId,
 }: {
   token?: string;
   apiBaseUrl?: string;
+  mode?: "invite" | "pull";
+  contractId?: string;
 }) {
   const resolvedToken = token ?? tokenFromLocation();
+  const isPullMode = mode === "pull" || (mode !== "invite" && !resolvedToken);
+  const resolvedContractId = contractId ?? contractIdFromLocation();
   const [locale, setLocale] = useState<ClaimLocale>(() => detectClaimLocale(navigator.language));
   const [claim, setClaim] = useState<ClaimData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!isPullMode);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const t = useCallback((key: ClaimKey) => claimT(locale, key), [locale]);
@@ -70,6 +81,7 @@ export function ClaimPage({
   }, [locale]);
 
   const load = useCallback(async () => {
+    if (isPullMode) return;
     if (!resolvedToken) {
       setLoading(false);
       setError(t("invalidToken"));
@@ -87,11 +99,13 @@ export function ClaimPage({
     } finally {
       setLoading(false);
     }
-  }, [apiBaseUrl, resolvedToken, t]);
+  }, [apiBaseUrl, isPullMode, resolvedToken, t]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!isPullMode) {
+      void load();
+    }
+  }, [isPullMode, load]);
 
   async function choose(choice: "cash_out" | "keep") {
     setSaving(true);
@@ -135,13 +149,21 @@ export function ClaimPage({
         </label>
       </header>
 
-      {loading && (
+      {isPullMode && (
+        <PullClaimSection
+          locale={locale}
+          apiBaseUrl={apiBaseUrl}
+          initialContractId={resolvedContractId}
+        />
+      )}
+
+      {!isPullMode && loading && (
         <p className="claim-status" role="status">
           {t("loading")}
         </p>
       )}
 
-      {error && (
+      {!isPullMode && error && (
         <div className="claim-error" role="alert">
           <p>{error}</p>
           {resolvedToken && (
@@ -152,7 +174,7 @@ export function ClaimPage({
         </div>
       )}
 
-      {claim && !loading && (
+      {!isPullMode && claim && !loading && (
         <section className="claim-card" aria-label={t("amountLabel")}>
           <p className="claim-amount-label">{t("amountLabel")}</p>
           <p className="claim-amount" data-testid="claim-amount">
