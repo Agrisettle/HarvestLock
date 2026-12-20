@@ -570,7 +570,6 @@ export async function buildServer(options: BuildServerOptions = {}) {
       done(bad, undefined);
     }
   });
->>>>>>> upstream/main
 
   // Resolved once at boot so a misconfigured gateway (SMS_PROVIDER=termii
   // without its key, an unknown SMS_LOCALE) fails the process at startup,
