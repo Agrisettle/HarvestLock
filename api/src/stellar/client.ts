@@ -12,6 +12,7 @@ import {
 import { server, networkPassphrase } from "./rpc.js";
 import { withRetry } from "./retry.js";
 import { ConfigurationError, contractErrorFromSimulation } from "../errors.js";
+import { withSpan } from "../telemetry.js";
 import { decodeCommitmentView, type Commitment } from "./commitmentDecoder.js";
 
 export type { Commitment };
@@ -73,7 +74,9 @@ async function simulateRead(contractId: string, method: string, args: xdr.ScVal[
       .setTimeout(30)
       .build();
 
-    const sim = await withRetry(() => server.simulateTransaction(tx));
+    const sim = await withSpan("stellar.simulate", { "stellar.contract": contractId, "stellar.method": method, "stellar.read": true }, () =>
+      withRetry(() => server.simulateTransaction(tx)),
+    );
 
     if (rpc.Api.isSimulationError(sim)) {
       throw (

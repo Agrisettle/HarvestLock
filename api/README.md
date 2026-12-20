@@ -946,6 +946,17 @@ which the live end-to-end test caught as a failed assertion, not a crash.
 See `../TASKS.md` for the full, current backlog and `../HANDOFF.md` for
 project-wide state.
 
+## Tracing
+
+OpenTelemetry traces across Fastify, Soroban RPC (`stellar.simulate`,
+`stellar.submit` → `stellar.poll`, a span per RPC call, retries and
+failover as events), outbound HTTP and Postgres (issue #587). It is off
+unless an exporter is configured, e.g. `OTEL_EXPORTER_OTLP_ENDPOINT`;
+`src/instrument.ts` is loaded with `node --import` by `npm start`. While
+on, logs carry `trace_id`, and responses carry `x-trace-id` (and
+`traceId` in error bodies). Local Jaeger steps are in
+[`../docs/tracing.md`](../docs/tracing.md).
+
 ## Background jobs
 
 Payouts, reconciliation and nightly maintenance run as durable jobs in

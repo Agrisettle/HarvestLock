@@ -11,6 +11,7 @@ import {
 import { server, networkPassphrase } from "./rpc.js";
 import { withRetry } from "./retry.js";
 import { contractErrorFromSimulation } from "../errors.js";
+import { withSpan } from "../telemetry.js";
 
 /**
  * Every write in this API follows the same shape: build an unsigned
@@ -24,12 +25,19 @@ import { contractErrorFromSimulation } from "../errors.js";
  * users, and the same principle applies to every party, not just farmers.
  */
 
-export async function buildInvokeTransaction(opts: {
+type InvokeOptions = {
   contractId: string;
   method: string;
   args?: xdr.ScVal[];
   sourcePublicKey: string;
-}): Promise<string> {
+};
+
+/** Traced as `stellar.simulate` (issue #587): account load, simulation and assembly. */
+export function buildInvokeTransaction(opts: InvokeOptions): Promise<string> {
+  return withSpan("stellar.simulate", { "stellar.contract": opts.contractId, "stellar.method": opts.method }, () => buildInvoke(opts));
+}
+
+async function buildInvoke(opts: InvokeOptions): Promise<string> {
   // Retried — see client.ts's simulateRead for why (real, observed
   // transient RPC failures, not speculative hardening).
   const account = await withRetry(() => server.getAccount(opts.sourcePublicKey));
@@ -66,7 +74,20 @@ export interface SubmitResult {
   returnValue?: unknown;
 }
 
-export async function submitSignedTransaction(signedXdr: string): Promise<SubmitResult> {
+/**
+ * Traced as `stellar.submit` (issue #587), with the send and the
+ * confirmation poll as child spans, so a slow submit shows which of the
+ * two took the time.
+ */
+export function submitSignedTransaction(signedXdr: string): Promise<SubmitResult> {
+  return withSpan("stellar.submit", {}, async (span) => {
+    const result = await submit(signedXdr);
+    span.setAttributes({ "stellar.tx.hash": result.hash, "stellar.tx.status": result.status });
+    return result;
+  });
+}
+
+async function submit(signedXdr: string): Promise<SubmitResult> {
   const tx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
   const sendResult = await server.sendTransaction(tx);
 
@@ -82,25 +103,31 @@ export async function submitSignedTransaction(signedXdr: string): Promise<Submit
   // while building cancel()'s test coverage) is treated the same as
   // NOT_FOUND — keep polling within the same timeout — rather than
   // aborting the whole wait over one blip.
-  const started = Date.now();
-  const timeoutMs = 30_000;
-  let result: rpc.Api.GetTransactionResponse | undefined;
-  for (;;) {
-    try {
-      result = await server.getTransaction(hash);
-      if (result.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) break;
-    } catch {
-      // fall through to the timeout check / sleep below and retry
+  const polled = await withSpan("stellar.poll", { "stellar.tx.hash": hash }, async (span) => {
+    const started = Date.now();
+    const timeoutMs = 30_000;
+    let attempts = 0;
+    for (;;) {
+      attempts++;
+      span.setAttribute("stellar.poll.attempts", attempts);
+      try {
+        const r = await server.getTransaction(hash);
+        if (r.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) return r;
+      } catch {
+        // fall through to the timeout check / sleep below and retry
+      }
+      if (Date.now() - started > timeoutMs) return null;
+      await new Promise((r) => setTimeout(r, 1500));
     }
-    if (Date.now() - started > timeoutMs) {
-      // The transaction was already accepted; only its confirmation is
-      // slow. Returning PENDING (rather than throwing) is what lets the
-      // route answer 202 and persist the hash for later polling — see
-      // db/pendingSubmissions.ts and GET /transactions/:hash.
-      return { status: "PENDING", hash };
-    }
-    await new Promise((r) => setTimeout(r, 1500));
+  });
+  if (polled === null) {
+    // The transaction was already accepted; only its confirmation is
+    // slow. Returning PENDING (rather than throwing) is what lets the
+    // route answer 202 and persist the hash for later polling — see
+    // db/pendingSubmissions.ts and GET /transactions/:hash.
+    return { status: "PENDING", hash };
   }
+  const result = polled;
 
   if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) {
     return { status: "SUCCESS", hash, returnValue: result.returnValue };
