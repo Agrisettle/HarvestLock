@@ -112,9 +112,31 @@ describe("agreement PDF (#556)", () => {
     it("is deterministic and independent of object key order", async () => {
       const commitment = fakeCommitment();
       const terms: CanonicalTerms = toCanonicalTerms(FAKE_CONTRACT_ID, commitment, FAKE_ORACLE);
-      const reordered: CanonicalTerms = JSON.parse(
-        JSON.stringify(terms, Object.keys(terms).sort().reverse()),
-      );
+      // Same values, every object's keys inserted in reverse — stableStringify
+      // sorts keys at every level, so this must still hash identically.
+      const reordered = {
+        oracleConfig: terms.oracleConfig
+          ? {
+              denominatedAmount: terms.oracleConfig.denominatedAmount,
+              maxAgeSecs: terms.oracleConfig.maxAgeSecs,
+              priceAsset: terms.oracleConfig.priceAsset,
+              oracleContract: terms.oracleConfig.oracleContract,
+            }
+          : null,
+        gradePriceBps: terms.gradePriceBps,
+        contractedQuantity: terms.contractedQuantity,
+        deliveryDeadline: terms.deliveryDeadline,
+        remainderWindowSecs: terms.remainderWindowSecs,
+        claimWindowSecs: terms.claimWindowSecs,
+        advance2Bps: terms.advance2Bps,
+        advance1Bps: terms.advance1Bps,
+        totalAmount: terms.totalAmount,
+        token: terms.token,
+        warehouseOperator: terms.warehouseOperator,
+        cooperative: terms.cooperative,
+        buyer: terms.buyer,
+        contractId: terms.contractId,
+      } as CanonicalTerms;
       expect(hashTerms(terms)).toBe(hashTerms(reordered));
     });
 
@@ -158,7 +180,7 @@ describe("agreement PDF (#556)", () => {
     });
 
     it("GET agreement.pdf returns a PDF carrying the terms hash, and records it for verify", async () => {
-      const res = await app.inject({ method: "GET", url: `/commitments/${FAKE_CONTRACT_ID}/agreement.pdf` });
+      const res = await app.inject({ method: "GET", url: `/v1/commitments/${FAKE_CONTRACT_ID}/agreement.pdf` });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("application/pdf");
       const termsHash = res.headers["x-terms-hash"];
@@ -170,12 +192,12 @@ describe("agreement PDF (#556)", () => {
     });
 
     it("rejects a malformed contract ID with 400, not a 500", async () => {
-      const res = await app.inject({ method: "GET", url: "/commitments/not-a-contract/agreement.pdf" });
+      const res = await app.inject({ method: "GET", url: "/v1/commitments/not-a-contract/agreement.pdf" });
       expect(res.statusCode).toBe(400);
     });
 
     it("GET agreement/terms returns localized labels for the requested lang", async () => {
-      const res = await app.inject({ method: "GET", url: `/commitments/${FAKE_CONTRACT_ID}/agreement/terms?lang=yo` });
+      const res = await app.inject({ method: "GET", url: `/v1/commitments/${FAKE_CONTRACT_ID}/agreement/terms?lang=yo` });
       expect(res.statusCode).toBe(200);
       const body = res.json();
       expect(body.locale).toBe("yo");
@@ -184,17 +206,17 @@ describe("agreement PDF (#556)", () => {
     });
 
     it("rejects an unsupported lang with 400", async () => {
-      const res = await app.inject({ method: "GET", url: `/commitments/${FAKE_CONTRACT_ID}/agreement/terms?lang=fr` });
+      const res = await app.inject({ method: "GET", url: `/v1/commitments/${FAKE_CONTRACT_ID}/agreement/terms?lang=fr` });
       expect(res.statusCode).toBe(400);
     });
 
     it("verify matches a commitment whose agreement was generated", async () => {
-      const generated = await app.inject({ method: "GET", url: `/commitments/${FAKE_CONTRACT_ID}/agreement.pdf` });
+      const generated = await app.inject({ method: "GET", url: `/v1/commitments/${FAKE_CONTRACT_ID}/agreement.pdf` });
       const fileBase64 = generated.rawPayload.toString("base64");
 
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/agreement/verify",
+        url: "/v1/commitments/agreement/verify",
         payload: { fileBase64 },
       });
       expect(res.statusCode).toBe(200);
@@ -207,7 +229,7 @@ describe("agreement PDF (#556)", () => {
 
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/agreement/verify",
+        url: "/v1/commitments/agreement/verify",
         payload: { fileBase64: Buffer.from(bytes).toString("base64") },
       });
       expect(res.statusCode).toBe(200);
@@ -217,14 +239,14 @@ describe("agreement PDF (#556)", () => {
     it("verify rejects a non-PDF upload with 400, not a 500", async () => {
       const res = await app.inject({
         method: "POST",
-        url: "/commitments/agreement/verify",
+        url: "/v1/commitments/agreement/verify",
         payload: { fileBase64: Buffer.from("not a pdf").toString("base64") },
       });
       expect(res.statusCode).toBe(400);
     });
 
     it("verify rejects a missing fileBase64 with 400", async () => {
-      const res = await app.inject({ method: "POST", url: "/commitments/agreement/verify", payload: {} });
+      const res = await app.inject({ method: "POST", url: "/v1/commitments/agreement/verify", payload: {} });
       expect(res.statusCode).toBe(400);
     });
   });
