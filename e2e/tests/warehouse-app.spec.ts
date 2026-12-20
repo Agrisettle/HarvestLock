@@ -41,7 +41,7 @@ test("confirms delivery end to end through the real API and testnet", async ({ p
   await submitMethod(contractId, "fund_remainder", buyer);
 
   // #534: delivery confirmation is bound to a recorded intake lot.
-  await apiRequest("/lots", {
+  await apiRequest("/v1/lots", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
