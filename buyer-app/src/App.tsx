@@ -345,6 +345,7 @@ export default function App() {
               onCancelled={() => loadDetail(selectedId)}
               onReassigned={() => loadDetail(selectedId)}
               onDisputeChanged={() => loadDetail(selectedId)}
+              onOverDeliveryResolved={() => loadDetail(selectedId)}
             />
           )}
         </section>

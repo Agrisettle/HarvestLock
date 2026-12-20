@@ -7,6 +7,7 @@ import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { PublicRulings } from "./PublicRulings";
+import { OverDeliveryOfferSection } from "./OverDeliveryOfferSection";
 import { FxEstimateSection } from "./FxEstimateSection";
 import { AddressChip } from "./AddressChip";
 import { formatDuration, formatTokenAmount } from "../amount";
@@ -73,6 +74,7 @@ export function CommitmentDetail({
   onCancelled,
   onReassigned,
   onDisputeChanged,
+  onOverDeliveryResolved,
 }: {
   commitment: CommitmentDetailType;
   contractId: string;
@@ -83,6 +85,7 @@ export function CommitmentDetail({
   onCancelled: () => void;
   onReassigned: () => void;
   onDisputeChanged: () => void;
+  onOverDeliveryResolved?: () => void;
 }) {
   const actionsState = useAvailableActions(contractId, walletAddress, commitment);
   const actions = actionsOf(actionsState);
@@ -118,6 +121,12 @@ export function CommitmentDetail({
         </button>
       )}
 
+      <OverDeliveryOfferSection
+        commitment={commitment}
+        contractId={contractId}
+        walletAddress={walletAddress}
+        onResolved={onOverDeliveryResolved}
+      />
       <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} onCancelled={onCancelled} />
       <ReassignBuyerSection
         commitment={commitment}

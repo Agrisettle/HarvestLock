@@ -1,4 +1,5 @@
 import type { AvailableActionsResponse } from "./availableActions";
+import type { OverDeliveryOffer } from "./overDelivery";
 import { withRetry } from "./retry";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
@@ -426,5 +427,60 @@ export function withdrawMediationOffer(contractId: string, offerId: string, auth
   return post<MediationEntry>(
     `/commitments/${encodeURIComponent(contractId)}/mediation/offers/${encodeURIComponent(offerId)}/withdraw`,
     { authorPublicKey, ...signed },
+  );
+}
+
+/**
+ * Fetches the current over-delivery first-refusal offer for a commitment, if any (#621).
+ * Returns `{ offer: null }` when no offer exists (404).
+ */
+export async function getOverDeliveryOffer(
+  contractId: string,
+): Promise<{ offer: OverDeliveryOffer | null }> {
+  const path = `/commitments/${encodeURIComponent(contractId)}/over-delivery`;
+  const res = await withRetry(() => fetch(`${API_URL}${path}`));
+  if (res.status === 404) {
+    return { offer: null };
+  }
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`${path} -> ${res.status}: ${body}`);
+  }
+  return res.json() as Promise<{ offer: OverDeliveryOffer | null }>;
+}
+
+/**
+ * Builds unsigned on-chain top-up XDR to accept an active over-delivery offer (#621).
+ * Retry-safe because building unsigned XDR has no side effects.
+ */
+export function buildAcceptOverDeliveryTx(
+  contractId: string,
+  offerId: string,
+  sourcePublicKey: string,
+  topUpAmount: string,
+): Promise<{ xdr: string }> {
+  return post<{ xdr: string }>(
+    `/commitments/${encodeURIComponent(contractId)}/tx/accept-over-delivery`,
+    { offerId, sourcePublicKey, topUpAmount },
+    { retry: true },
+  );
+}
+
+/**
+ * Records the buyer's decision to decline an over-delivery offer, releasing
+ * first refusal on the surplus (#621). Not retried.
+ */
+export function declineOverDeliveryOffer(
+  contractId: string,
+  offerId: string,
+  buyerPublicKey: string,
+  reason?: string,
+): Promise<{ offer: OverDeliveryOffer }> {
+  return post<{ offer: OverDeliveryOffer }>(
+    `/commitments/${encodeURIComponent(contractId)}/over-delivery/${encodeURIComponent(offerId)}/decline`,
+    {
+      buyerPublicKey,
+      ...(reason && reason.trim() ? { reason: reason.trim() } : {}),
+    },
   );
 }
