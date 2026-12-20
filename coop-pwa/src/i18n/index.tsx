@@ -47,7 +47,7 @@ export type TranslationVars = Record<string, string | number | bigint>;
 export const catalogs: CatalogSet = { en, yo, ha, ig };
 
 /** Keys that have `.one`/`.other` (and any other plural category) variants. */
-export const PLURAL_BASES = ["offline.claimsSummary", "duration.days", "duration.hours", "standing.strikes"] as const;
+export const PLURAL_BASES = ["offline.claimsSummary", "offline.actionsSummary", "duration.days", "duration.hours", "standing.strikes"] as const;
 export type PluralBaseKey = (typeof PLURAL_BASES)[number];
 
 export type Translate = (key: TranslationKey, vars?: TranslationVars) => string;

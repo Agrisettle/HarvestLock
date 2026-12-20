@@ -26,6 +26,7 @@ to the transitions that matter to a farmer or cooperative member.
 | `dispute_flagged` | `flag_dispute` | any disputable status → `Disputed` |
 | `dispute_resolved` | `resolve_dispute` (or dispute-window expiry) | `Disputed` → the stored pre-dispute status |
 | `settlement_complete` | `settle` | `Delivered → Settled` |
+| `allocation_recorded` | `set_allocation` | n/a — fires once per member when their share is first recorded, not on a status transition |
 
 There is no `Resolved` status: a resolved dispute returns to its previous
 status, so an SMS consumer must key off the event/action, not the status name.
@@ -40,12 +41,23 @@ status, so an SMS consumer must key off the event/action, not the status name.
 | `dispute_flagged` | HarvestLock: A dispute has been flagged. Actions are paused until it is resolved. | 81 |
 | `dispute_resolved` | HarvestLock: The dispute has been resolved. Normal processing has resumed. | 74 |
 | `settlement_complete` | HarvestLock: Settlement is complete. Funds have been sent to your cooperative. | 78 |
+| `allocation_recorded` | HarvestLock: Your share is {sharePercent}% of this delivery. Dial {ussdCode}, enter PIN {pin} to verify. | 102 |
 
 ### Placeholders
 
 - `{quantity}` — the delivered unit count attested by the warehouse operator.
   Keep the substituted value short (for example `1,200`). Do not put a decimal
   quantity in an SMS.
+- `{sharePercent}` — the member's `share_bps` from the on-chain allocation,
+  shown as a percentage with two decimal places (for example `12.50`).
+- `{ussdCode}` — the dial string (`USSD_SHORT_CODE`, see `api/src/ussd/`)
+  members use to check their share and payout status against the on-chain
+  record (issue #547). Sent once with the first `allocation_recorded`
+  message, not repeated on later messages, so members keep the code.
+- `{pin}` — a freshly generated 4-digit PIN, sent in plain text exactly once.
+  HarvestLock only ever stores its salted hash (`allocation_members.ussd_pin_hash`);
+  this message is the one and only place the plaintext exists. A member who
+  loses it has no self-service reset in v1 and must ask their cooperative.
 
 ### Delivery rules
 

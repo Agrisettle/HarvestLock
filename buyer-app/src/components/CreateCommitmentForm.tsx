@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { durationToSecs, parseTokenAmount, percentToBps, type DurationUnit } from "../amount";
+import { checkExposure } from "../api";
 import { StandingBadge } from "./StandingBadge";
 
 // A Stellar G... public key is exactly 56 base32 characters -- cheap
@@ -57,6 +58,11 @@ export interface CreateCommitmentFields {
   oracleMaxAgeSecs: string;
   denominatedAmount: string;
   rolesAcknowledged: boolean;
+  // Optional, API-only (not sent on-chain): the dimensions exposure
+  // limits (#555) are checked against. Left blank, a commitment is only
+  // ever checked against a per-cooperative limit.
+  region: string;
+  crop: string;
 }
 
 const emptyFields: CreateCommitmentFields = {
@@ -80,6 +86,8 @@ const emptyFields: CreateCommitmentFields = {
   oracleMaxAgeSecs: String(60 * 60 * 24), // a day, same non-claim as the windows above
   denominatedAmount: "",
   rolesAcknowledged: false,
+  region: "",
+  crop: "",
 };
 
 // What the buyer actually types: token units (USDC), a number plus a
@@ -216,17 +224,29 @@ export function CreateCommitmentForm({
   onSubmit,
   submitting,
   submitError,
+  checkExposureFn = checkExposure,
 }: {
   onSubmit: (fields: CreateCommitmentFields) => void;
   submitting: boolean;
   submitError: string | null;
+  /** Test hook: inject a fake exposure check instead of calling the real API. */
+  checkExposureFn?: typeof checkExposure;
 }) {
   const [fields, setFields] = useState<CreateCommitmentFields>(emptyFields);
   const [inputs, setInputs] = useState<FriendlyInputs>(emptyInputs);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [checkingExposure, setCheckingExposure] = useState(false);
+  // Warn-mode concentration-limit breaches (#555) for the fields last
+  // checked. Block-mode breaches never reach this state — they go
+  // straight to validationError and stop submission outright.
+  const [exposureWarnings, setExposureWarnings] = useState<string[]>([]);
+  const [warningAcknowledged, setWarningAcknowledged] = useState(false);
 
   function update<K extends keyof CreateCommitmentFields>(key: K, value: CreateCommitmentFields[K]) {
     setFields((prev) => ({ ...prev, [key]: value }));
+    // Any field change invalidates a stale exposure check against the old amount/region/crop.
+    setExposureWarnings([]);
+    setWarningAcknowledged(false);
   }
 
   function toggleFxConversion(enabled: boolean) {
@@ -236,7 +256,7 @@ export function CreateCommitmentForm({
     }
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const converted = applyFriendlyInputs(fields, inputs);
     if ("error" in converted) {
@@ -245,7 +265,47 @@ export function CreateCommitmentForm({
     }
     const error = validateCreateCommitmentFields(converted.fields);
     setValidationError(error);
-    if (!error) onSubmit(converted.fields);
+    if (error) return;
+
+    if (exposureWarnings.length > 0) {
+      if (!warningAcknowledged) return;
+      onSubmit(converted.fields);
+      return;
+    }
+
+    setCheckingExposure(true);
+    try {
+      const { breaches, blocked } = await checkExposureFn({
+        cooperativeAddress: converted.fields.cooperative,
+        region: converted.fields.region,
+        crop: converted.fields.crop,
+        amount: converted.fields.totalAmount,
+      });
+      if (blocked) {
+        setValidationError(
+          `This commitment exceeds a concentration limit that cannot be overridden: ${breaches
+            .filter((b) => b.mode === "block")
+            .map((b) => `${b.scopeType} ${b.scopeValue} (limit ${b.limitAmount})`)
+            .join(", ")}.`,
+        );
+        return;
+      }
+      if (breaches.length > 0) {
+        setExposureWarnings(
+          breaches.map(
+            (b) => `This commitment would bring ${b.scopeType} "${b.scopeValue}" to ${b.projectedAmount}, over its configured limit of ${b.limitAmount}.`,
+          ),
+        );
+        return;
+      }
+      onSubmit(converted.fields);
+    } catch (err) {
+      // The exposure check itself failing (network, 5xx) shouldn't silently
+      // let an uncapped commitment through -- surface it like any other error.
+      setValidationError(err instanceof Error ? err.message : "Unable to check concentration limits.");
+    } finally {
+      setCheckingExposure(false);
+    }
   }
 
   return (
@@ -253,6 +313,22 @@ export function CreateCommitmentForm({
       <h2 id="create-commitment-heading">Create a new commitment</h2>
 
       {(validationError ?? submitError) && <div className="error-banner" role="alert">{validationError ?? submitError}</div>}
+
+      {exposureWarnings.length > 0 && (
+        <div className="error-banner" role="alert" id="exposure-warning-banner">
+          {exposureWarnings.map((warning) => (
+            <p key={warning}>{warning}</p>
+          ))}
+          <label className="consent-checkbox">
+            <input
+              type="checkbox"
+              checked={warningAcknowledged}
+              onChange={(e) => setWarningAcknowledged(e.target.checked)}
+            />
+            <span>I understand this exceeds a configured concentration limit and want to proceed anyway.</span>
+          </label>
+        </div>
+      )}
 
       <label htmlFor="cooperative-address">Cooperative address</label>
       <input
@@ -289,6 +365,22 @@ export function CreateCommitmentForm({
         onChange={(e) => setInputs((p) => ({ ...p, amount: e.target.value.replace(/[^0-9.]/g, "") }))}
         placeholder="100.00"
         inputMode="decimal"
+      />
+
+      <label htmlFor="commitment-region">Region (optional, for concentration limits)</label>
+      <input
+        id="commitment-region"
+        value={fields.region}
+        onChange={(e) => update("region", e.target.value)}
+        placeholder="e.g. Kano"
+      />
+
+      <label htmlFor="commitment-crop">Crop (optional, for concentration limits)</label>
+      <input
+        id="commitment-crop"
+        value={fields.crop}
+        onChange={(e) => update("crop", e.target.value)}
+        placeholder="e.g. cocoa"
       />
 
       <label htmlFor="advance1-pct">Advance 1 share (%)</label>
@@ -459,8 +551,12 @@ export function CreateCommitmentForm({
         </span>
       </label>
 
-      <button type="submit" disabled={submitting} aria-busy={submitting}>
-        {submitting ? "Creating…" : "Create commitment"}
+      <button
+        type="submit"
+        disabled={submitting || checkingExposure || (exposureWarnings.length > 0 && !warningAcknowledged)}
+        aria-busy={submitting || checkingExposure}
+      >
+        {submitting ? "Creating…" : checkingExposure ? "Checking limits…" : "Create commitment"}
       </button>
     </form>
   );

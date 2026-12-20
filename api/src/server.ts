@@ -41,9 +41,15 @@ import {
   notifyCommitmentObserved,
   getNotificationSummary,
   smsLocaleFromEnv,
+  ussdShortCodeFromEnv,
+  queueAllocationRecordedMessages,
+  deliverPendingMessages,
   type NotificationConfig,
 } from "./notifications.js";
 import { smsProviderFromEnv, type SmsProvider } from "./sms/provider.js";
+import { registerSmsWebhookRoutes } from "./sms/webhooks.js";
+import { whatsAppProviderFromEnv, type WhatsAppProvider } from "./whatsapp/provider.js";
+import { registerUssdRoutes } from "./ussd/session.js";
 import {
   checkVerifiedBuyersKybStatus,
   kybConfigFromEnv,
@@ -74,6 +80,13 @@ import {
   regradeLot,
 } from "./lotRegrades.js";
 import { networkPassphrase, rpcPool } from "./stellar/rpc.js";
+import {
+  createExposureLimit,
+  listExposureLimits,
+  deleteExposureLimit,
+  checkExposure,
+  recordExposureCommitment,
+} from "./exposureLimits.js";
 import { InviteError, inviteStore } from "./invites.js";
 import {
   computeImpactStats,
@@ -89,6 +102,8 @@ import { mediationRoutes } from "./mediationRoutes.js";
 import { evidenceRoutes } from "./evidenceRoutes.js";
 import { monitoringRoutes } from "./monitoringRoutes.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
+import { appealsRoutes } from "./appealsRoutes.js";
+import { profileRoutes } from "./profileRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -261,11 +276,21 @@ async function applySubmitSideEffects(
   // actually landed on-chain -- see stageAllocationMembers's doc comment
   // for why this waits until here instead of writing at build time.
   if (effects.allocationContractId && effects.allocationMembers) {
-    await recordAllocationMembers(effects.allocationContractId, effects.allocationMembers).catch(
-      (err: unknown) => {
+    const contractId = effects.allocationContractId;
+    await recordAllocationMembers(contractId, effects.allocationMembers)
+      .then(async (recorded) => {
+        // #551: each member's own entitlement SMS (share + USSD PIN),
+        // sent once as soon as their row exists -- not gated on any
+        // commitment status transition, unlike every other event.
+        await queueAllocationRecordedMessages(contractId, recorded, notifications.locale, notifications.ussdShortCode ?? "");
+        await deliverPendingMessages(notifications.provider, {
+          contractId,
+          whatsAppProvider: notifications.whatsAppProvider,
+        });
+      })
+      .catch((err: unknown) => {
         log.warn({ err }, "failed to persist allocation member phone numbers");
-      },
-    );
+      });
   }
 }
 
@@ -473,6 +498,8 @@ export interface BuildServerOptions {
    * capture messages; production leaves it unset.
    */
   smsProvider?: SmsProvider;
+  /** Overrides the WhatsApp gateway chosen from WHATSAPP_PROVIDER (#548). Tests use it to capture messages. */
+  whatsAppProvider?: WhatsAppProvider;
   /** Overrides KYB env config and the anchor network layer (tests). */
   kybConfig?: KybConfig;
   kybDeps?: KybDeps;
@@ -542,6 +569,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
   const notifications: NotificationConfig = {
     provider: options.smsProvider ?? smsProviderFromEnv(),
     locale: smsLocaleFromEnv(),
+    whatsAppProvider: options.whatsAppProvider ?? whatsAppProviderFromEnv(),
+    ussdShortCode: ussdShortCodeFromEnv(),
   };
   // Same boot-time resolution for buyer KYB (src/kyb.ts): enforcing
   // with no trusted anchor configured is refused here rather than
@@ -812,6 +841,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
   registerSponsor(app);
   registerPayoutRoutes(app);
   registerSdpWebhookRoutes(app);
+  registerSmsWebhookRoutes(app);
+  registerUssdRoutes(app);
   const deployRateLimit = {
     max: Number(process.env.DEPLOY_RATE_LIMIT_MAX ?? 5),
     timeWindow: Number(process.env.DEPLOY_RATE_LIMIT_WINDOW_MS ?? 10 * 60_000),
@@ -1581,6 +1612,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(evidenceRoutes, {});
   // Arbiter console (issue #580): docs/arbiter-console.md.
   await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
+  // Appeals process for reputation strikes (issue #570): src/appealsRoutes.ts.
+  await app.register(appealsRoutes);
+  // Public reputation profiles (#569) and their verifiable-credential export (#571): src/profileRoutes.ts.
+  await app.register(profileRoutes);
 
   // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
   await app.register(monitoringRoutes, {});
@@ -1868,6 +1903,35 @@ export async function buildServer(options: BuildServerOptions = {}) {
       from: req.query.from,
       to: req.query.to,
     });
+  });
+
+  // ---- Buyer-defined concentration limits (#555) ----
+  app.post<{
+    Body: { scopeType: string; scopeValue: string; limitAmount: string | number; mode?: string };
+  }>("/exposure-limits", async (req, reply) => {
+    const limit = await createExposureLimit(req.body);
+    return reply.code(201).send(limit);
+  });
+
+  app.get("/exposure-limits", async () => listExposureLimits());
+
+  app.delete<{ Params: { id: string } }>("/exposure-limits/:id", async (req, reply) => {
+    await deleteExposureLimit(req.params.id);
+    return reply.code(204).send();
+  });
+
+  app.post<{
+    Body: { cooperativeAddress: string; region?: string; crop?: string; amount: string | number };
+  }>("/exposure-limits/check", async (req) => {
+    const breaches = await checkExposure(req.body);
+    return { breaches, blocked: breaches.some((b) => b.mode === "block") };
+  });
+
+  app.post<{
+    Body: { cooperativeAddress: string; region?: string; crop?: string; amount: string | number };
+  }>("/exposure-limits/record", async (req, reply) => {
+    const recorded = await recordExposureCommitment(req.body);
+    return reply.code(201).send(recorded);
   });
 
   // ---- Lot storage quality loss and re-grading (#620) ----

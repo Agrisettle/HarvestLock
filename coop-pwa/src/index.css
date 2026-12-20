@@ -247,6 +247,48 @@ main {
   margin: 0 0 10px;
 }
 
+.voice-guide-toggle {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.tap-to-hear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tap-to-hear-button {
+  background: none;
+  border: 1px solid var(--bone-faint);
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.tap-to-hear-icon-first .tap-to-hear-button {
+  font-size: 1.5rem;
+  padding: 6px 12px;
+}
+
+.tap-to-hear-unavailable {
+  font-size: 0.75rem;
+  color: var(--bone-dim);
+}
+
+.app-header-icon-first h1 {
+  font-size: 1.8em;
+}
+
+.signed-action-queue-banner {
+  background: rgba(212, 169, 55, 0.1);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+
 .offline-queue-banner {
   background: rgba(212, 169, 55, 0.1);
   border: 1px solid var(--gold);
