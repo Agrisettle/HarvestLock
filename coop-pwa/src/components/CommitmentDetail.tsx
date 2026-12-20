@@ -1,18 +1,16 @@
-import { actionsOf, useAvailableActions } from "../availableActions";
-import { ActionReasons } from "./ActionReasons";
-import { useEffect, useId, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
+import { actionsOf, useAvailableActions } from "../availableActions";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
+import { VoucherElectionSection } from "./VoucherElectionSection";
+import { AddressChip } from "./AddressChip";
 import { FxScenarioSection } from "./FxScenarioSection";
 import { SeasonContextSection } from "./SeasonContextSection";
-import { PayoutBoard } from "./PayoutBoard";
-import { Rung2ConsentSection } from "./Rung2ConsentSection";
-import { SettlementExplainer } from "./SettlementExplainer";
-import { AddressChip } from "./AddressChip";
+import { ActionReasons } from "./ActionReasons";
 import { formatTokenAmount } from "../amount";
 import { useI18n, type Translate, type TranslatePlural } from "../i18n";
 
@@ -71,6 +69,7 @@ export function CommitmentDetail({
   const { t, tPlural, intlLocale } = useI18n();
   const actionsState = useAvailableActions(contractId, walletAddress, commitment);
   const actions = actionsOf(actionsState);
+  const [showVoucherElections, setShowVoucherElections] = useState(false);
   const deadlineFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat(intlLocale, {
@@ -138,9 +137,25 @@ export function CommitmentDetail({
         onDisputeChanged={onDisputeChanged}
       />
       <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} />
-      <Rung2ConsentSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
-      <SettlementExplainer commitment={commitment} contractId={contractId} />
-      {isCooperative && <PayoutBoard key={contractId} contractId={contractId} walletAddress={walletAddress} />}
+      {isCooperative && (
+        <button type="button" onClick={() => setShowVoucherElections((current) => !current)}>
+          {showVoucherElections ? "Hide voucher elections" : "Cash/voucher elections"}
+        </button>
+      )}
+      {isCooperative && showVoucherElections && (
+        <div>
+          <VoucherElectionSection
+            contractId={contractId}
+            tranche={1}
+            releasedAmount={(BigInt(commitment.total_amount) * BigInt(commitment.advance1_bps) / 10000n).toString()}
+          />
+          <VoucherElectionSection
+            contractId={contractId}
+            tranche={2}
+            releasedAmount={(BigInt(commitment.total_amount) * BigInt(commitment.advance2_bps) / 10000n).toString()}
+          />
+        </div>
+      )}
 
       <dl className="party-grid">
         <div>

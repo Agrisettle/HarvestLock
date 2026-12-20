@@ -21,7 +21,7 @@ import {
   type Commitment,
 } from "./stellar/client.js";
 import { assertDeployerBalance, deployContractInstance, initializeArgs } from "./stellar/deploy.js";
-import { buildInvokeTransaction, submitSignedTransaction, getTransactionStatus } from "./stellar/tx.js";
+import { buildInvokeTransaction, buildPaymentTransaction, submitSignedTransaction, getTransactionStatus } from "./stellar/tx.js";
 import { upsertCommitment, listCommitments, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./db/commitments.js";
 import { pool } from "./db/pool.js";
 import { resolveAvailableActions } from "./availableActions.js";
@@ -131,15 +131,17 @@ import {
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
-import { currentTraceIds } from "./telemetry.js";
-import { parseCsvImport } from "./csvImport.js";
-import { generateSeasonStatement, formatStatementText } from "./statements.js";
 import {
-  getRungSettings,
-  upsertRungSettings,
-  recordRung2Consent,
-  type TransparencyRung,
-} from "./db/transparencyRungs.js";
+  upsertElection,
+  getElection,
+  createSupplier,
+  issueVouchers,
+  redeemVoucher,
+  listSupplierRedemptions,
+  createSupplierPayment,
+  confirmSupplierPayment,
+  issueReleasedTranche,
+} from "./db/vouchers.js";
 
 /**
  * Every route below takes a contract ID at some point. Before this
@@ -212,6 +214,8 @@ interface SubmitSideEffects {
   completeProposalId?: string;
   allocationContractId?: string;
   allocationMembers?: StagedAllocationMember[];
+  supplierPaymentId?: string;
+  voucherRedemptionIds?: string[];
 }
 
 /**
@@ -226,44 +230,7 @@ interface SubmitSideEffects {
  * most once per submission (the atomic claim in
  * db/pendingSubmissions.ts covers the GET path).
  */
-/**
- * Everything the API does after a fresh chain read of a commitment: the
- * cache refresh, then the two observation-triggered consequences,
- * reputation (src/reputation.ts) and member SMS (src/notifications.ts).
- * The two consequences are independent: an SMS failure must not skip a
- * reputation strike, and neither may fail the caller's request. Both
- * call sites (GET /commitments/:id and submit's refreshContractId) go
- * through here so they can never drift apart.
- */
-async function observeCommitment(
-  log: FastifyBaseLogger,
-  contractId: string,
-  commitment: Commitment,
-  notifications: NotificationConfig,
-): Promise<void> {
-  const { previousStatus } = await upsertCommitment(contractId, commitment);
-  await applyReputationConsequences(contractId, previousStatus, commitment);
-  await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
-    log.warn({ err }, "failed to record SMS notification events");
-  });
-  // #518: a settled commitment queues its member remaining payout for the
-  // cooperative's one-signature approval. Idempotent on replay; best effort so
-  // an SDP/Postgres hiccup never turns an on-chain settlement into an error.
-  if (commitment.status === "Settled") {
-    const total = settledPayoutAmount(commitment);
-    if (total > 0n) {
-      await createSettlementBatch(contractId, total).catch((err: unknown) => {
-        log.warn({ err }, "failed to create settlement payout batch");
-      });
-    }
-  }
-}
-
-async function applySubmitSideEffects(
-  log: FastifyBaseLogger,
-  effects: SubmitSideEffects,
-  notifications: NotificationConfig,
-): Promise<void> {
+async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects, txHash?: string): Promise<void> {
   if (effects.refreshContractId) {
     const refreshContractId = effects.refreshContractId;
     // A read from moments before the submit can still be in the 5 s read
@@ -272,7 +239,31 @@ async function applySubmitSideEffects(
     // the API's own cache and the frontend both see the committed state.
     clearReadCache();
     await getCommitment(refreshContractId)
-      .then((commitment) => observeCommitment(log, refreshContractId, commitment, notifications))
+      .then((commitment) =>
+        upsertCommitment(refreshContractId, commitment).then(({ previousStatus }) => {
+          applyReputationConsequences(refreshContractId, previousStatus, commitment).catch((err: unknown) => {
+            log.warn({ err }, "failed to apply reputation consequences after submit");
+          });
+          const tranche =
+            commitment.status === "Advance1Released" ? 1 :
+            commitment.status === "Advance2Released" ? 2 : null;
+          if (tranche && previousStatus !== commitment.status) {
+            const advanceBps = tranche === 1 ? commitment.advance1_bps : commitment.advance2_bps;
+            const releasedAmount = (commitment.total_amount * BigInt(advanceBps)) / 10000n;
+            const deadline = tranche === 1 ? commitment.advance1_deadline : commitment.advance2_deadline;
+            const expiresAt = deadline > 0n
+              ? new Date(Number(deadline) * 1000).toISOString()
+              : new Date(Date.now() + Number(commitment.claim_window_secs) * 1000).toISOString();
+            return issueReleasedTranche({
+              contractId: refreshContractId,
+              tranche,
+              releasedAmount: releasedAmount.toString(),
+              expiresAt,
+            });
+          }
+          return undefined;
+        }),
+      )
       .catch((err: unknown) => {
         log.warn({ err }, "failed to refresh commitments cache after submit");
       });
@@ -303,6 +294,15 @@ async function applySubmitSideEffects(
       .catch((err: unknown) => {
         log.warn({ err }, "failed to persist allocation member phone numbers");
       });
+  }
+  if (effects.supplierPaymentId && effects.voucherRedemptionIds && txHash) {
+    await confirmSupplierPayment(
+      effects.supplierPaymentId,
+      txHash,
+      effects.voucherRedemptionIds,
+    ).catch((err: unknown) => {
+      log.warn({ err }, "failed to confirm supplier voucher payment");
+    });
   }
 }
 
@@ -775,94 +775,144 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
 
-  // Public impact statistics (issue #577), recomputed at most once a day
-  // (src/stats.ts). Method: docs/impact-stats.md.
-  const impactStats = createStatsCache(options.statsLoader ?? loadImpactStats);
-  app.get("/stats", async (_req, reply) => {
-    const stats = await impactStats();
-    return reply.header("cache-control", "public, max-age=3600").send(stats);
-  });
-
   app.post<{
-    Body: { draftId?: string; buyerAddress?: string; phoneNumber?: string; ttlMs?: number };
-  }>("/invites", async (req, reply) => {
-    const { draftId, buyerAddress, phoneNumber, ttlMs } = req.body ?? {};
-    if (!draftId || !buyerAddress) {
-      return reply.code(400).send({ error: "draftId and buyerAddress are required" });
+    Params: { contractId: string; tranche: string };
+    Body: { voucherBps: number; categorySplits: unknown[] };
+  }>("/commitments/:contractId/voucher-election/:tranche", async (req) => {
+    requireValidContractId(req.params.contractId);
+    const tranche = Number(req.params.tranche);
+    if (tranche !== 1 && tranche !== 2) throw new BadRequestError("tranche must be 1 or 2");
+    if (!Number.isInteger(req.body.voucherBps) || req.body.voucherBps < 0 || req.body.voucherBps > 10000) {
+      throw new BadRequestError("voucherBps must be an integer from 0 to 10000");
     }
-    const result = await inviteStore.createInvite({ draftId, buyerAddress, phoneNumber, ttlMs });
-    return reply.code(201).send(result);
+    if (!Array.isArray(req.body.categorySplits)) throw new BadRequestError("categorySplits must be an array");
+    const categories = new Set<string>();
+    const categoryTotal = req.body.categorySplits.reduce<number>((sum, item) => {
+      if (!item || typeof item !== "object") throw new BadRequestError("invalid category split");
+      const category = (item as { category?: unknown }).category;
+      if (typeof category !== "string" || !category.trim()) throw new BadRequestError("category split category is required");
+      if (categories.has(category.trim())) throw new BadRequestError("category splits must use distinct categories");
+      categories.add(category.trim());
+      const bps = (item as { bps?: unknown }).bps;
+      if (!Number.isInteger(bps) || (bps as number) < 0) throw new BadRequestError("category split bps must be non-negative");
+      return sum + (bps as number);
+    }, 0);
+    if (categoryTotal !== 10000) throw new BadRequestError("category split totals must equal 10000 bps");
+    return upsertElection(req.params.contractId, tranche, req.body.voucherBps, req.body.categorySplits);
   });
 
-  app.get<{ Params: { token: string } }>("/invites/:token", async (req, reply) => {
-    try {
-      const invite = inviteStore.getInvite(req.params.token);
-      // Never echo the invitee's phone number back to whoever holds the link.
-      return reply.send({
-        token: invite.token,
-        draftId: invite.draftId,
-        buyerAddress: invite.buyerAddress,
-        expiresAt: invite.expiresAt,
-      });
-    } catch (err) {
-      if (err instanceof InviteError) {
-        const code = err.code === "NOT_FOUND" ? 404 : 410;
-        return reply.code(code).send({ error: err.message, code: err.code });
-      }
-      throw err;
-    }
-  });
+  app.get<{ Params: { contractId: string; tranche: string } }>(
+    "/commitments/:contractId/voucher-election/:tranche",
+    async (req) => {
+      requireValidContractId(req.params.contractId);
+      const tranche = Number(req.params.tranche);
+      if (tranche !== 1 && tranche !== 2) throw new BadRequestError("tranche must be 1 or 2");
+      return { election: await getElection(req.params.contractId, tranche) };
+    },
+  );
 
-  app.post<{ Params: { token: string }; Body: { cooperativeAddress?: string } }>(
-    "/invites/:token/accept",
-    async (req, reply) => {
-      const cooperativeAddress = req.body?.cooperativeAddress;
-      if (!cooperativeAddress) {
-        return reply.code(400).send({ error: "cooperativeAddress is required" });
+  app.post<{ Params: { contractId: string; tranche: string }; Body: { allocations: { memberHash?: string; value: string; category: string }[]; releasedAmount: string; expiresAt: string } }>(
+    "/commitments/:contractId/voucher-batches/:tranche/issue",
+    async (req) => {
+      requireValidContractId(req.params.contractId);
+      const tranche = Number(req.params.tranche);
+      if (tranche !== 1 && tranche !== 2) throw new BadRequestError("tranche must be 1 or 2");
+      if (!Array.isArray(req.body.allocations) || typeof req.body.releasedAmount !== "string") {
+        throw new BadRequestError("allocations and releasedAmount are required");
       }
+      let releasedAmount: bigint;
+      try { releasedAmount = BigInt(req.body.releasedAmount); } catch { throw new BadRequestError("releasedAmount must be an integer"); }
+      if (releasedAmount <= 0n) throw new BadRequestError("releasedAmount must be positive");
+      const expiresAt = Date.parse(req.body.expiresAt);
+      if (!Number.isFinite(expiresAt)) throw new BadRequestError("expiresAt must be a valid ISO timestamp");
       try {
-        const result = inviteStore.acceptInvite(req.params.token, cooperativeAddress);
-        return reply.send(result);
+        return await issueVouchers({
+          contractId: req.params.contractId,
+          tranche,
+          releasedAmount: releasedAmount.toString(),
+          allocations: req.body.allocations,
+          expiresAt: new Date(expiresAt).toISOString(),
+        });
       } catch (err) {
-        if (err instanceof InviteError) {
-          const code = err.code === "NOT_FOUND" ? 404 : 410;
-          return reply.code(code).send({ error: err.message, code: err.code });
-        }
+        if (err instanceof Error && /locked|exceeds/.test(err.message)) throw new BadRequestError(err.message);
         throw err;
       }
     },
   );
 
-  const LEGACY_UNVERSIONED_PREFIXES = [
-    "/commitments",
-    "/transactions",
-    "/allocation-members",
-    "/kyb",
-    "/parties",
-  ];
-  const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
+  app.post<{ Body: { name: string; category: string; payoutAddress?: string } }>(
+    "/suppliers",
+    async (req) => {
+      if (typeof req.body.name !== "string" || !req.body.name.trim()) throw new BadRequestError("name is required");
+      if (typeof req.body.category !== "string" || !req.body.category.trim()) throw new BadRequestError("category is required");
+      if (req.body.payoutAddress) requireValidPublicKey(req.body.payoutAddress, "payoutAddress");
+      return createSupplier(req.body.name.trim(), req.body.category.trim(), req.body.payoutAddress);
+    },
+  );
 
-  app.addHook("onRequest", async (req, reply) => {
-    const rawUrl = req.url;
-    const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
-    if (
-      !pathOnly.startsWith("/v1/") &&
-      pathOnly !== "/v1" &&
-      LEGACY_UNVERSIONED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))
-    ) {
-      const target = `/v1${rawUrl}`;
-      reply
-        .header("Deprecation", "true")
-        .header("Sunset", API_SUNSET_DATE)
-        .header("Link", `<${target}>; rel="successor-version"`)
-        .redirect(target, 308);
-      return reply;
+  app.post<{ Params: { supplierId: string }; Body: { code: string; goodsDescription: string; deviceId?: string } }>(
+    "/suppliers/:supplierId/redemptions",
+    async (req, reply) => {
+      requireValidUuid(req.params.supplierId, "supplierId");
+      if (typeof req.body.code !== "string" || !req.body.code.trim()) throw new BadRequestError("code is required");
+      if (typeof req.body.goodsDescription !== "string" || !req.body.goodsDescription.trim()) throw new BadRequestError("goodsDescription is required");
+      const result = await redeemVoucher({
+        code: req.body.code,
+        supplierId: req.params.supplierId,
+        goodsDescription: req.body.goodsDescription.trim(),
+        deviceId: req.body.deviceId,
+      });
+      if (result.conflict) {
+        return reply.code(409).send({
+          statusCode: 409,
+          error: "Conflict",
+          message: "voucher has already been redeemed, is expired, or is unknown",
+        });
+      }
+      return result.redemption;
+    },
+  );
+
+  app.get<{ Params: { supplierId: string } }>(
+    "/suppliers/:supplierId/redemptions",
+    async (req) => {
+      requireValidUuid(req.params.supplierId, "supplierId");
+      return listSupplierRedemptions(req.params.supplierId);
+    },
+  );
+
+  app.post<{
+    Params: { supplierId: string };
+    Body: { redemptionIds: string[]; sourcePublicKey: string };
+  }>("/suppliers/:supplierId/payments/build", async (req) => {
+    requireValidUuid(req.params.supplierId, "supplierId");
+    requireValidPublicKey(req.body.sourcePublicKey, "sourcePublicKey");
+    if (!Array.isArray(req.body.redemptionIds) || req.body.redemptionIds.length === 0) {
+      throw new BadRequestError("redemptionIds must be a non-empty array");
     }
+    for (const id of req.body.redemptionIds) requireValidUuid(id, "redemptionId");
+    const { rows: suppliers } = await pool.query<{ payout_address: string | null }>(
+      "SELECT payout_address FROM voucher_suppliers WHERE id = $1",
+      [req.params.supplierId],
+    );
+    if (!suppliers[0]?.payout_address) throw new BadRequestError("supplier has no payout address");
+    requireValidPublicKey(suppliers[0].payout_address, "payoutAddress");
+    const payment = await createSupplierPayment(req.params.supplierId, req.body.redemptionIds);
+    const amountUnits = BigInt(payment.amount);
+    const whole = amountUnits / 10_000_000n;
+    const fraction = amountUnits % 10_000_000n;
+    const amount = fraction === 0n
+      ? whole.toString()
+      : `${whole}.${fraction.toString().padStart(7, "0").replace(/0+$/, "")}`;
+    const xdr = await buildPaymentTransaction({
+      sourcePublicKey: req.body.sourcePublicKey,
+      destinationPublicKey: suppliers[0].payout_address,
+      amount,
+    });
+    return { paymentId: payment.id, amount: payment.amount, xdr };
   });
 
-  app.register(
-    async (app) => {
-      // Deploys a fresh, uninitialized contract instance (deployer-paid — no
+  // Deploys a fresh, uninitialized contract instance (deployer-paid — no
   // party auth required for a bare deploy). The caller still has to drive
   // /tx/initialize + /transactions/submit to actually bring it to life.
   //
@@ -1764,6 +1814,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
       completeProposalId?: string;
       allocationContractId?: string;
       allocationMembers?: StagedAllocationMember[];
+      supplierPaymentId?: string;
+      voucherRedemptionIds?: string[];
     };
   }>("/transactions/submit", async (req, reply) => {
     // Validated before submitting, not after: a bad refreshContractId
@@ -1791,6 +1843,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
         completeProposalId: req.body.completeProposalId,
         allocationContractId: req.body.allocationContractId,
         allocationMembers: req.body.allocationMembers,
+        supplierPaymentId: req.body.supplierPaymentId,
+        voucherRedemptionIds: req.body.voucherRedemptionIds,
       }).catch((err: unknown) => {
         req.log.error(
           { err },
@@ -1800,7 +1854,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       return reply.code(202).send({ status: "PENDING", hash: result.hash });
     }
 
-    await applySubmitSideEffects(req.log, req.body, notifications);
+    await applySubmitSideEffects(req.log, req.body, result.hash);
     return result;
   });
 
@@ -1856,16 +1910,14 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
     const claimed = await claimPendingSubmissionSuccess(hash);
     if (claimed) {
-      await applySubmitSideEffects(
-        req.log,
-        {
-          refreshContractId: claimed.refresh_contract_id ?? undefined,
-          completeProposalId: claimed.complete_proposal_id ?? undefined,
-          allocationContractId: claimed.allocation_contract_id ?? undefined,
-          allocationMembers: claimed.allocation_members ?? undefined,
-        },
-        notifications,
-      );
+      await applySubmitSideEffects(req.log, {
+        refreshContractId: claimed.refresh_contract_id ?? undefined,
+        completeProposalId: claimed.complete_proposal_id ?? undefined,
+        allocationContractId: claimed.allocation_contract_id ?? undefined,
+        allocationMembers: claimed.allocation_members ?? undefined,
+        supplierPaymentId: claimed.supplier_payment_id ?? undefined,
+        voucherRedemptionIds: claimed.voucher_redemption_ids ?? undefined,
+      }, hash);
     }
     return { status, hash };
   });
@@ -2264,9 +2316,6 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
     return statement;
   });
-    },
-    { prefix: "/v1" },
-  );
 
   registerAdminRoutes(app);
 

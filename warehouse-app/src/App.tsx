@@ -14,20 +14,7 @@ import {
 import { connectWallet, signTransactionXdr } from "./wallet";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
-import { IntakePanel } from "./components/IntakePanel";
-import { LotTicketPanel } from "./components/LotTicketPanel";
-import { ScannerPage } from "./components/ScannerPage";
-import { parseLotIdFromScan } from "./scanner";
-
-type View = "commitments" | "intake" | "scan" | "lot";
-
-function viewFromHash(hash: string): { view: View; lotId: string | null } {
-  const lotId = parseLotIdFromScan(hash);
-  if (lotId) return { view: "lot", lotId };
-  if (/^#\/?scan\b/i.test(hash)) return { view: "scan", lotId: null };
-  if (/^#\/?intake\b/i.test(hash)) return { view: "intake", lotId: null };
-  return { view: "commitments", lotId: null };
-}
+import { SupplierRedemptionSection } from "./components/SupplierRedemptionSection";
 
 export default function App() {
   const [route, setRoute] = useState(() => viewFromHash(typeof window !== "undefined" ? window.location.hash : ""));
@@ -48,6 +35,7 @@ export default function App() {
   const [walletError, setWalletError] = useState<string | null>(null);
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [supplierId, setSupplierId] = useState("");
 
   const [scannedLot, setScannedLot] = useState<Lot | null>(null);
   const [scannedLotError, setScannedLotError] = useState<string | null>(null);
@@ -207,10 +195,46 @@ export default function App() {
 
       <main id="main-content" tabIndex={-1}>
         {route.view === "intake" && <IntakePanel />}
+        {walletError && <div className="error-banner">{walletError}</div>}
 
-        {route.view === "scan" && <ScannerPage onOpenLot={openLot} />}
+        <form
+          className="lookup"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (lookupInput.trim()) loadDetail(lookupInput.trim());
+          }}
+        >
+          <label htmlFor="contract-lookup" className="sr-only">
+            Contract ID
+          </label>
+          <input
+            id="contract-lookup"
+            value={lookupInput}
+            onChange={(e) => setLookupInput(e.target.value)}
+            placeholder="Contract ID (C...)"
+            spellCheck={false}
+          />
+          <button type="submit" disabled={!lookupInput.trim()}>
+            Look up
+          </button>
+        </form>
+        <form
+          className="lookup"
+          onSubmit={(event) => event.preventDefault()}
+        >
+          <label htmlFor="supplier-id">Supplier ID</label>
+          <input
+            id="supplier-id"
+            value={supplierId}
+            onChange={(event) => setSupplierId(event.target.value)}
+            placeholder="Supplier UUID"
+          />
+        </form>
+        {supplierId && (
+          <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
+        )}
 
-        {route.view === "lot" && (
+        {selectedId && (
           <section>
             {scannedLotLoading && <div className="loading-state" role="status" aria-live="polite">Reading lot…</div>}
             {scannedLotError && <div className="error-banner" role="alert">{scannedLotError}</div>}

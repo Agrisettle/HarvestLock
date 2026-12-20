@@ -191,10 +191,33 @@ export function buildFlagDisputeTx(contractId: string, flagger: string, sourcePu
   return post<{ xdr: string }>(`/commitments/${encodeURIComponent(contractId)}/tx/flag-dispute`, { flagger, sourcePublicKey }, { retry: true });
 }
 
-/** Mirrors api/src/server.ts's submit endpoint vocabulary. A 202 PENDING
- * response means the network accepted the envelope but confirmation outlived
- * the API's poll window — the transaction is not a failure, and the caller
- * must follow GET /transactions/:hash before trusting the UI's chain state. */
+export interface VoucherElection {
+  id: string;
+  contract_id: string;
+  tranche: number;
+  voucher_bps: number;
+  category_splits: { category: string; bps: number }[];
+  locked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getVoucherElection(contractId: string, tranche: 1 | 2): Promise<{ election: VoucherElection | null }> {
+  return get(`/commitments/${encodeURIComponent(contractId)}/voucher-election/${tranche}`);
+}
+
+export function setVoucherElection(
+  contractId: string,
+  tranche: 1 | 2,
+  voucherBps: number,
+  categorySplits: { category: string; bps: number }[],
+): Promise<VoucherElection> {
+  return post(`/commitments/${encodeURIComponent(contractId)}/voucher-election/${tranche}`, {
+    voucherBps,
+    categorySplits,
+  });
+}
+
 export interface SubmitResult {
   status: "SUCCESS" | "FAILED" | "PENDING";
   hash: string;

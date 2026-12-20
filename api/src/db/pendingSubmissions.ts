@@ -23,6 +23,8 @@ export interface PendingSubmissionRow {
   complete_proposal_id: string | null;
   allocation_contract_id: string | null;
   allocation_members: StagedAllocationMember[] | null;
+  supplier_payment_id: string | null;
+  voucher_redemption_ids: string[] | null;
   side_effects_applied_at: string | null;
   created_at: string;
   updated_at: string;
@@ -34,12 +36,15 @@ export async function createPendingSubmission(opts: {
   completeProposalId?: string;
   allocationContractId?: string;
   allocationMembers?: StagedAllocationMember[];
+  supplierPaymentId?: string;
+  voucherRedemptionIds?: string[];
 }): Promise<PendingSubmissionRow> {
   const hash = opts.hash.toLowerCase();
   const { rows } = await pool.query<PendingSubmissionRow>(
     `INSERT INTO pending_submissions
-       (hash, refresh_contract_id, complete_proposal_id, allocation_contract_id, allocation_members)
-     VALUES ($1, $2, $3, $4, $5)
+       (hash, refresh_contract_id, complete_proposal_id, allocation_contract_id, allocation_members,
+        supplier_payment_id, voucher_redemption_ids)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      ON CONFLICT (hash) DO UPDATE SET updated_at = now()
      RETURNING *`,
     [
@@ -48,6 +53,8 @@ export async function createPendingSubmission(opts: {
       opts.completeProposalId ?? null,
       opts.allocationContractId ?? null,
       opts.allocationMembers ? JSON.stringify(opts.allocationMembers) : null,
+      opts.supplierPaymentId ?? null,
+      opts.voucherRedemptionIds ? JSON.stringify(opts.voucherRedemptionIds) : null,
     ],
   );
   const row = rows[0];

@@ -1,7 +1,8 @@
 import {
   Address,
   Contract,
-  FeeBumpTransaction,
+  Asset,
+  Operation,
   TransactionBuilder,
   BASE_FEE,
   rpc,
@@ -60,6 +61,25 @@ async function buildInvoke(opts: InvokeOptions): Promise<string> {
 
   const assembled = rpc.assembleTransaction(tx, sim).build();
   return assembled.toXDR();
+}
+
+export async function buildPaymentTransaction(opts: {
+  sourcePublicKey: string;
+  destinationPublicKey: string;
+  amount: string;
+}): Promise<string> {
+  const account = await withRetry(() => server.getAccount(opts.sourcePublicKey));
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase })
+    .addOperation(
+      Operation.payment({
+        destination: opts.destinationPublicKey,
+        asset: Asset.native(),
+        amount: opts.amount,
+      }),
+    )
+    .setTimeout(60)
+    .build();
+  return tx.toXDR();
 }
 
 export interface SubmitResult {

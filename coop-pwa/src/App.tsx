@@ -366,17 +366,19 @@ function AppContent() {
           )}
           {detailError && <div className="error-banner" role="alert">{detailError}</div>}
           {selectedId && detail && !detailLoading && (
-            <CommitmentDetail
-              commitment={detail}
-              contractId={selectedId}
-              walletAddress={walletAddress}
-              onClaim={handleClaim}
-              claimingTranche={claimingTranche}
-              claimError={claimError}
-              onCancelled={() => loadDetail(selectedId)}
-              onReassigned={() => loadDetail(selectedId)}
-              onDisputeChanged={() => loadDetail(selectedId)}
-            />
+            <>
+              <CommitmentDetail
+                commitment={detail}
+                contractId={selectedId}
+                walletAddress={walletAddress}
+                onClaim={handleClaim}
+                claimingTranche={claimingTranche}
+                claimError={claimError}
+                onCancelled={() => loadDetail(selectedId)}
+                onReassigned={() => loadDetail(selectedId)}
+                onDisputeChanged={() => loadDetail(selectedId)}
+              />
+            </>
           )}
         </section>
 
