@@ -271,24 +271,24 @@ describe("job queue (issue #588)", () => {
       await claim("w", [n], 10_000).then((j) => fail(j!.id, "w", "provider timeout", 0));
 
       const headers = { "x-operator-key": KEY };
-      const list = await app.inject({ method: "GET", url: `/admin/jobs?status=dead&name=${n}`, headers });
+      const list = await app.inject({ method: "GET", url: `/v1/admin/jobs?status=dead&name=${n}`, headers });
       expect(list.statusCode).toBe(200);
       expect(list.json().jobs).toEqual([
         expect.objectContaining({ id: job.id, name: n, status: "dead", attempts: 1, lastError: "provider timeout", payload: { contractId: "C1" } }),
       ]);
 
-      const summary = await app.inject({ method: "GET", url: "/admin/jobs/summary", headers });
+      const summary = await app.inject({ method: "GET", url: "/v1/admin/jobs/summary", headers });
       expect(summary.json().jobs).toContainEqual(expect.objectContaining({ name: n, status: "dead", count: 1 }));
 
-      const retried = await app.inject({ method: "POST", url: `/admin/jobs/${job.id}/retry`, headers });
+      const retried = await app.inject({ method: "POST", url: `/v1/admin/jobs/${job.id}/retry`, headers });
       expect(retried.json()).toMatchObject({ id: job.id, status: "queued", attempts: 0 });
-      expect((await app.inject({ method: "POST", url: `/admin/jobs/${job.id}/retry`, headers })).statusCode).toBe(400);
-      expect((await app.inject({ method: "POST", url: `/admin/jobs/999999999999/retry`, headers })).statusCode).toBe(404);
-      expect((await app.inject({ method: "GET", url: "/admin/jobs?status=weird", headers })).statusCode).toBe(400);
+      expect((await app.inject({ method: "POST", url: `/v1/admin/jobs/${job.id}/retry`, headers })).statusCode).toBe(400);
+      expect((await app.inject({ method: "POST", url: `/v1/admin/jobs/999999999999/retry`, headers })).statusCode).toBe(404);
+      expect((await app.inject({ method: "GET", url: "/v1/admin/jobs?status=weird", headers })).statusCode).toBe(400);
 
-      expect((await app.inject({ method: "GET", url: "/admin/jobs" })).statusCode).toBe(403);
-      expect((await app.inject({ method: "GET", url: "/admin/jobs", headers: { "x-operator-key": "wrong".repeat(10) } })).statusCode).toBe(403);
-      expect((await app.inject({ method: "POST", url: `/admin/jobs/${job.id}/retry` })).statusCode).toBe(403);
+      expect((await app.inject({ method: "GET", url: "/v1/admin/jobs" })).statusCode).toBe(403);
+      expect((await app.inject({ method: "GET", url: "/v1/admin/jobs", headers: { "x-operator-key": "wrong".repeat(10) } })).statusCode).toBe(403);
+      expect((await app.inject({ method: "POST", url: `/v1/admin/jobs/${job.id}/retry` })).statusCode).toBe(403);
     });
   });
 });

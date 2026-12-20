@@ -3,15 +3,19 @@ import cors from "@fastify/cors";
 import { bucket, identity, budget, WindowStore, onExceeded } from "./limits.js";
 import { registerSponsor } from "./stellar/coopSponsor.js";
 import { registerPayoutRoutes } from "./payouts/routes.js";
+import { registerSdpWebhookRoutes } from "./payouts/webhooks.js";
+import { createSettlementBatch, settledPayoutAmount } from "./payouts/payouts.js";
 import { installAudit } from "./audit.js";
 import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
+import { registerAdminRoutes } from "./admin/routes.js";
 import { StrKey, Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   clearReadCache,
   getAllocation,
   getCommitment,
+  getAvailableActionsRaw,
   getOracleConfig,
   getOracleRate,
   type Commitment,
@@ -20,15 +24,32 @@ import { assertDeployerBalance, deployContractInstance, initializeArgs } from ".
 import { buildInvokeTransaction, submitSignedTransaction, getTransactionStatus } from "./stellar/tx.js";
 import { upsertCommitment, listCommitments, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./db/commitments.js";
 import { pool } from "./db/pool.js";
+import { resolveAvailableActions } from "./availableActions.js";
+import { buildIcs, deadlineEvents } from "./calendar.js";
+import { createFeed, findActiveFeed, revokeFeed, syncFeedEvents, FeedLimitError } from "./db/calendarFeeds.js";
+import {
+  createDraft,
+  deleteDraft,
+  getDraft,
+  sanitizeDraft,
+  updateDraft,
+  DraftValidationError,
+} from "./db/commitmentDrafts.js";
 import { HttpError, BadRequestError, NotFoundError, ForbiddenError, ConfigurationError, ContractError } from "./errors.js";
 import { applyReputationConsequences, getStanding } from "./reputation.js";
 import {
   notifyCommitmentObserved,
   getNotificationSummary,
   smsLocaleFromEnv,
+  ussdShortCodeFromEnv,
+  queueAllocationRecordedMessages,
+  deliverPendingMessages,
   type NotificationConfig,
 } from "./notifications.js";
 import { smsProviderFromEnv, type SmsProvider } from "./sms/provider.js";
+import { registerSmsWebhookRoutes } from "./sms/webhooks.js";
+import { whatsAppProviderFromEnv, type WhatsAppProvider } from "./whatsapp/provider.js";
+import { registerUssdRoutes } from "./ussd/session.js";
 import {
   checkVerifiedBuyersKybStatus,
   kybConfigFromEnv,
@@ -59,6 +80,13 @@ import {
   regradeLot,
 } from "./lotRegrades.js";
 import { networkPassphrase, rpcPool } from "./stellar/rpc.js";
+import {
+  createExposureLimit,
+  listExposureLimits,
+  deleteExposureLimit,
+  checkExposure,
+  recordExposureCommitment,
+} from "./exposureLimits.js";
 import { InviteError, inviteStore } from "./invites.js";
 import {
   computeImpactStats,
@@ -71,6 +99,11 @@ import {
   type StatsCommitmentRow,
 } from "./stats.js";
 import { mediationRoutes } from "./mediationRoutes.js";
+import { evidenceRoutes } from "./evidenceRoutes.js";
+import { monitoringRoutes } from "./monitoringRoutes.js";
+import { arbiterRoutes } from "./arbiterRoutes.js";
+import { appealsRoutes } from "./appealsRoutes.js";
+import { profileRoutes } from "./profileRoutes.js";
 import { jobRoutes } from "./jobs/routes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
@@ -94,6 +127,8 @@ import {
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
+import { parseCsvImport } from "./csvImport.js";
+import { generateSeasonStatement, formatStatementText } from "./statements.js";
 
 /**
  * Every route below takes a contract ID at some point. Before this
@@ -104,6 +139,13 @@ import {
  * server fault. Checked with StrKey.isValidContract, not a regex, since
  * that's the network's own validation, not a guess at its format.
  */
+/** Masks bearer tokens in request paths before they reach the logs. */
+export function redactSecretPaths(url: string): string {
+  return url
+    .replace(/(\/calendar\/)[^/?#]+/, "$1[redacted]")
+    .replace(/(\/calendar-feeds\/)[^/?#]+/, "$1[redacted]");
+}
+
 function requireValidContractId(contractId: string): void {
   if (!StrKey.isValidContract(contractId)) {
     throw new BadRequestError(`not a valid contract ID: ${contractId}`);
@@ -193,6 +235,17 @@ async function observeCommitment(
   await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
     log.warn({ err }, "failed to record SMS notification events");
   });
+  // #518: a settled commitment queues its member remaining payout for the
+  // cooperative's one-signature approval. Idempotent on replay; best effort so
+  // an SDP/Postgres hiccup never turns an on-chain settlement into an error.
+  if (commitment.status === "Settled") {
+    const total = settledPayoutAmount(commitment);
+    if (total > 0n) {
+      await createSettlementBatch(contractId, total).catch((err: unknown) => {
+        log.warn({ err }, "failed to create settlement payout batch");
+      });
+    }
+  }
 }
 
 async function applySubmitSideEffects(
@@ -224,11 +277,21 @@ async function applySubmitSideEffects(
   // actually landed on-chain -- see stageAllocationMembers's doc comment
   // for why this waits until here instead of writing at build time.
   if (effects.allocationContractId && effects.allocationMembers) {
-    await recordAllocationMembers(effects.allocationContractId, effects.allocationMembers).catch(
-      (err: unknown) => {
+    const contractId = effects.allocationContractId;
+    await recordAllocationMembers(contractId, effects.allocationMembers)
+      .then(async (recorded) => {
+        // #551: each member's own entitlement SMS (share + USSD PIN),
+        // sent once as soon as their row exists -- not gated on any
+        // commitment status transition, unlike every other event.
+        await queueAllocationRecordedMessages(contractId, recorded, notifications.locale, notifications.ussdShortCode ?? "");
+        await deliverPendingMessages(notifications.provider, {
+          contractId,
+          whatsAppProvider: notifications.whatsAppProvider,
+        });
+      })
+      .catch((err: unknown) => {
         log.warn({ err }, "failed to persist allocation member phone numbers");
-      },
-    );
+      });
   }
 }
 
@@ -436,11 +499,15 @@ export interface BuildServerOptions {
    * capture messages; production leaves it unset.
    */
   smsProvider?: SmsProvider;
+  /** Overrides the WhatsApp gateway chosen from WHATSAPP_PROVIDER (#548). Tests use it to capture messages. */
+  whatsAppProvider?: WhatsAppProvider;
   /** Overrides KYB env config and the anchor network layer (tests). */
   kybConfig?: KybConfig;
   kybDeps?: KybDeps;
   /** Overrides how `GET /stats` computes its figures (tests); production reads Postgres and the chain. */
   statsLoader?: () => Promise<ImpactStats>;
+  /** Pins the arbiter routes' clock, in unix seconds (tests). */
+  arbiterNowSecs?: () => number;
 }
 
 /** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
@@ -461,7 +528,41 @@ async function loadImpactStats(): Promise<ImpactStats> {
 }
 
 export async function buildServer(options: BuildServerOptions = {}) {
-  const app = Fastify({ logger: true });
+  const app = Fastify({
+    logger: {
+      serializers: {
+        // Calendar feed tokens are bearer secrets that travel in the URL;
+        // keep them out of access logs.
+        req(req) {
+          return {
+            method: req.method,
+            url: redactSecretPaths(req.url ?? ""),
+            hostname: req.hostname,
+            remoteAddress: req.ip,
+            remotePort: req.socket?.remotePort,
+          };
+        },
+      },
+    },
+  });
+
+  // Keep the exact JSON bytes for webhook signature checks while preserving
+  // normal parsed JSON for every other route.
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    const raw = typeof body === "string" ? body : "";
+    (req as typeof req & { rawBody?: string }).rawBody = raw;
+    if (!raw.trim()) return done(null, {});
+    try {
+      done(null, JSON.parse(raw));
+    } catch {
+      // Keep Fastify's default wording and 400 status for malformed JSON.
+      const bad = new Error("Body is not valid JSON but content-type is set to 'application/json'") as Error & {
+        statusCode?: number;
+      };
+      bad.statusCode = 400;
+      done(bad, undefined);
+    }
+  });
 
   // Resolved once at boot so a misconfigured gateway (SMS_PROVIDER=termii
   // without its key, an unknown SMS_LOCALE) fails the process at startup,
@@ -469,6 +570,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
   const notifications: NotificationConfig = {
     provider: options.smsProvider ?? smsProviderFromEnv(),
     locale: smsLocaleFromEnv(),
+    whatsAppProvider: options.whatsAppProvider ?? whatsAppProviderFromEnv(),
+    ussdShortCode: ussdShortCodeFromEnv(),
   };
   // Same boot-time resolution for buyer KYB (src/kyb.ts): enforcing
   // with no trusted anchor configured is refused here rather than
@@ -693,7 +796,36 @@ export async function buildServer(options: BuildServerOptions = {}) {
     },
   );
 
-  // Deploys a fresh, uninitialized contract instance (deployer-paid — no
+  const LEGACY_UNVERSIONED_PREFIXES = [
+    "/commitments",
+    "/transactions",
+    "/allocation-members",
+    "/kyb",
+    "/parties",
+  ];
+  const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
+
+  app.addHook("onRequest", async (req, reply) => {
+    const rawUrl = req.url;
+    const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+    if (
+      !pathOnly.startsWith("/v1/") &&
+      pathOnly !== "/v1" &&
+      LEGACY_UNVERSIONED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))
+    ) {
+      const target = `/v1${rawUrl}`;
+      reply
+        .header("Deprecation", "true")
+        .header("Sunset", API_SUNSET_DATE)
+        .header("Link", `<${target}>; rel="successor-version"`)
+        .redirect(target, 308);
+      return reply;
+    }
+  });
+
+  app.register(
+    async (app) => {
+      // Deploys a fresh, uninitialized contract instance (deployer-paid — no
   // party auth required for a bare deploy). The caller still has to drive
   // /tx/initialize + /transactions/submit to actually bring it to life.
   //
@@ -709,6 +841,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // from the deployer, which also pays for every read simulation.
   registerSponsor(app);
   registerPayoutRoutes(app);
+  registerSdpWebhookRoutes(app);
+  registerSmsWebhookRoutes(app);
+  registerUssdRoutes(app);
   const deployRateLimit = {
     max: Number(process.env.DEPLOY_RATE_LIMIT_MAX ?? 5),
     timeWindow: Number(process.env.DEPLOY_RATE_LIMIT_WINDOW_MS ?? 10 * 60_000),
@@ -1474,6 +1609,17 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
   await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
 
+  // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
+  await app.register(evidenceRoutes, {});
+  // Arbiter console (issue #580): docs/arbiter-console.md.
+  await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
+  // Appeals process for reputation strikes (issue #570): src/appealsRoutes.ts.
+  await app.register(appealsRoutes);
+  // Public reputation profiles (#569) and their verifiable-credential export (#571): src/profileRoutes.ts.
+  await app.register(profileRoutes);
+
+  // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
+  await app.register(monitoringRoutes, {});
   // The background job queue's operator view (issue #588): src/jobs/routes.ts.
   await app.register(jobRoutes);
 
@@ -1524,6 +1670,106 @@ export async function buildServer(options: BuildServerOptions = {}) {
       req.log.warn({ err }, "failed to refresh commitments cache");
     });
     return serializeCommitment(commitment);
+  });
+
+  // ---- Available actions (issue #607, src/availableActions.ts) ----
+  app.get<{ Params: { contractId: string }; Querystring: { party?: string } }>(
+    "/commitments/:contractId/available-actions",
+    async (req) => {
+      requireValidContractId(req.params.contractId);
+      const party = req.query.party ?? "";
+      requireValidPublicKey(party, "party");
+      return resolveAvailableActions(req.params.contractId, party, {
+        getCommitment,
+        getRaw: getAvailableActionsRaw,
+      });
+    },
+  );
+
+  // ---- Per-party calendar feed (issue #608, src/calendar.ts) ----
+  // The feed lists on-chain deadlines only, which are public chain data;
+  // the token keeps the URL unguessable and revocable, it is not a login.
+  app.post<{ Body: { party?: string } }>("/calendar-feeds", async (req, reply) => {
+    const party = req.body?.party ?? "";
+    requireValidPublicKey(party, "party");
+    try {
+      const token = await createFeed(party);
+      const base = (process.env.PUBLIC_API_URL ?? "").replace(/\/$/, "");
+      return reply.code(201).send({ token, url: `${base}/v1/calendar/${token}.ics` });
+    } catch (err) {
+      if (err instanceof FeedLimitError) throw new BadRequestError(err.message);
+      throw err;
+    }
+  });
+
+  app.delete<{ Params: { token: string } }>("/calendar-feeds/:token", async (req, reply) => {
+    if (!(await revokeFeed(req.params.token))) throw new NotFoundError("calendar feed not found");
+    return reply.code(204).send();
+  });
+
+  app.get<{ Params: { token: string } }>("/calendar/:token", async (req, reply) => {
+    const token = req.params.token.replace(/\.ics$/, "");
+    const feed = await findActiveFeed(token);
+    if (!feed) throw new NotFoundError("calendar feed not found");
+    const rows = await pool.query<{ contract_id: string }>(
+      `SELECT contract_id FROM commitments
+        WHERE (buyer_address = $1 OR cooperative_address = $1 OR warehouse_address = $1)
+          AND status NOT IN ('Settled', 'Cancelled', 'Defaulted', 'Forfeited')
+        ORDER BY created_at DESC LIMIT 50`,
+      [feed.party],
+    );
+    const wanted = [];
+    for (const row of rows.rows) {
+      try {
+        const c = await getCommitment(row.contract_id);
+        wanted.push(...deadlineEvents(row.contract_id, c));
+      } catch (err) {
+        req.log.warn({ err, contractId: row.contract_id }, "calendar feed: skipping unreadable commitment");
+      }
+    }
+    const events = await syncFeedEvents(feed.id, wanted);
+    reply
+      .header("Content-Type", "text/calendar; charset=utf-8")
+      .header("Cache-Control", "private, max-age=300")
+      .header("Referrer-Policy", "no-referrer");
+    return reply.send(buildIcs("HarvestLock deadlines", events));
+  });
+
+  // ---- Wizard drafts (issue #605). The draft id is the capability. ----
+  app.post<{ Body: { owner?: string; data?: unknown } }>("/drafts", async (req, reply) => {
+    const owner = req.body?.owner ?? "";
+    requireValidPublicKey(owner, "owner");
+    try {
+      const id = await createDraft(owner, sanitizeDraft(req.body?.data));
+      return reply.code(201).send({ id });
+    } catch (err) {
+      if (err instanceof DraftValidationError) throw new BadRequestError(err.message);
+      throw err;
+    }
+  });
+
+  app.get<{ Params: { id: string } }>("/drafts/:id", async (req) => {
+    requireValidUuid(req.params.id, "id");
+    const draft = await getDraft(req.params.id);
+    if (!draft) throw new NotFoundError("draft not found");
+    return draft;
+  });
+
+  app.put<{ Params: { id: string }; Body: { data?: unknown } }>("/drafts/:id", async (req, reply) => {
+    requireValidUuid(req.params.id, "id");
+    try {
+      if (!(await updateDraft(req.params.id, sanitizeDraft(req.body?.data)))) throw new NotFoundError("draft not found");
+    } catch (err) {
+      if (err instanceof DraftValidationError) throw new BadRequestError(err.message);
+      throw err;
+    }
+    return reply.code(204).send();
+  });
+
+  app.delete<{ Params: { id: string } }>("/drafts/:id", async (req, reply) => {
+    requireValidUuid(req.params.id, "id");
+    if (!(await deleteDraft(req.params.id))) throw new NotFoundError("draft not found");
+    return reply.code(204).send();
   });
 
   // Per-event SMS delivery counts for one commitment (issue #7). Counts
@@ -1662,6 +1908,35 @@ export async function buildServer(options: BuildServerOptions = {}) {
     });
   });
 
+  // ---- Buyer-defined concentration limits (#555) ----
+  app.post<{
+    Body: { scopeType: string; scopeValue: string; limitAmount: string | number; mode?: string };
+  }>("/exposure-limits", async (req, reply) => {
+    const limit = await createExposureLimit(req.body);
+    return reply.code(201).send(limit);
+  });
+
+  app.get("/exposure-limits", async () => listExposureLimits());
+
+  app.delete<{ Params: { id: string } }>("/exposure-limits/:id", async (req, reply) => {
+    await deleteExposureLimit(req.params.id);
+    return reply.code(204).send();
+  });
+
+  app.post<{
+    Body: { cooperativeAddress: string; region?: string; crop?: string; amount: string | number };
+  }>("/exposure-limits/check", async (req) => {
+    const breaches = await checkExposure(req.body);
+    return { breaches, blocked: breaches.some((b) => b.mode === "block") };
+  });
+
+  app.post<{
+    Body: { cooperativeAddress: string; region?: string; crop?: string; amount: string | number };
+  }>("/exposure-limits/record", async (req, reply) => {
+    const recorded = await recordExposureCommitment(req.body);
+    return reply.code(201).send(recorded);
+  });
+
   // ---- Lot storage quality loss and re-grading (#620) ----
   app.post<{
     Params: { lotId: string };
@@ -1704,6 +1979,86 @@ export async function buildServer(options: BuildServerOptions = {}) {
       }
     );
   });
+
+  // ---- Bulk CSV import of cooperative members (#564) ----
+  app.post<{
+    Params: { contractId: string };
+    Body: { csv: string; sourcePublicKey: string };
+  }>("/commitments/:contractId/members/import", async (req, reply) => {
+    const { contractId } = req.params;
+    requireValidContractId(contractId);
+    if (typeof req.body.csv !== "string" || req.body.csv.trim().length === 0) {
+      throw new BadRequestError("csv must be a non-empty string");
+    }
+    requireValidPublicKey(req.body.sourcePublicKey, "sourcePublicKey");
+
+    const result = parseCsvImport(req.body.csv);
+
+    if (result.valid.length === 0) {
+      return reply.code(400).send({
+        imported: 0,
+        errors: result.errors,
+        totalRows: result.totalRows,
+      });
+    }
+
+    let totalBps = 0;
+    for (const m of result.valid) {
+      totalBps += m.shareBps;
+    }
+    if (totalBps > 10_000) {
+      throw new BadRequestError(`valid members' shareBps sum to ${totalBps}, over the 10000 bps ceiling`);
+    }
+
+    const staged = stageAllocationMembers(result.valid);
+    const unsignedXdr = await buildInvokeTransaction({
+      contractId,
+      method: "set_allocation",
+      sourcePublicKey: req.body.sourcePublicKey,
+      args: [
+        xdr.ScVal.scvVec(staged.map((m) => allocationMemberToScVal(Buffer.from(m.memberHash, "hex"), m.shareBps))),
+      ],
+    });
+
+    return reply.code(200).send({
+      xdr: unsignedXdr,
+      members: staged,
+      imported: result.valid.length,
+      errors: result.errors,
+      totalRows: result.totalRows,
+    });
+  });
+
+  // ---- Season statements for cooperatives and members (#566) ----
+  app.get<{
+    Params: { cooperativeAddress: string };
+    Querystring: { seasonStart: string; seasonEnd: string; format?: string };
+  }>("/cooperatives/:cooperativeAddress/statements", async (req, reply) => {
+    requireValidPublicKey(req.params.cooperativeAddress, "cooperativeAddress");
+    const { seasonStart, seasonEnd } = req.query;
+    if (!seasonStart || !seasonEnd) {
+      throw new BadRequestError("seasonStart and seasonEnd query parameters are required");
+    }
+
+    const statement = await generateSeasonStatement({
+      cooperativeAddress: req.params.cooperativeAddress,
+      seasonStart,
+      seasonEnd,
+    });
+
+    if (req.query.format === "text") {
+      return reply
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .send(formatStatementText(statement));
+    }
+
+    return statement;
+  });
+    },
+    { prefix: "/v1" },
+  );
+
+  registerAdminRoutes(app);
 
   app.addHook("onClose", async () => {
     await pool.end();

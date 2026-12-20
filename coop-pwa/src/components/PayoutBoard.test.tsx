@@ -83,6 +83,18 @@ describe("PayoutBoard", () => {
     expect(wallet.signMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("asks the cooperative to approve a settlement batch before release", async () => {
+    payouts = [row("pending", { batchId: "batch-1", batchStatus: "pending_approval" })];
+    const { user } = await load();
+    expect(screen.getByText("Settlement payouts wait for your approval.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve settlement payouts" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toContain("/commitments/C1/payout-batches/batch-1/approve");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ "x-signature": "sig" });
+  });
+
   it("shows the last sync when offline and disables every action", async () => {
     payouts = [row("failed")];
     const first = await load();

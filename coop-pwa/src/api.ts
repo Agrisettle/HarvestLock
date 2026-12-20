@@ -1,3 +1,4 @@
+import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
 import { OfflineError } from "./offlineQueue";
 
@@ -164,6 +165,12 @@ async function post<T>(path: string, body: unknown, opts: { retry?: boolean } = 
 /** Live chain read — the source of truth. Also refreshes the API's cache as a side effect. */
 export function getCommitment(contractId: string): Promise<CommitmentDetail> {
   return get<CommitmentDetail>(`/commitments/${encodeURIComponent(contractId)}`);
+}
+
+export function getAvailableActions(contractId: string, party: string): Promise<AvailableActionsResponse> {
+  return get<AvailableActionsResponse>(
+    `/commitments/${encodeURIComponent(contractId)}/available-actions?party=${encodeURIComponent(party)}`,
+  );
 }
 
 /** Postgres-cached list — the only way to enumerate commitments, since the chain has no such query. */
@@ -374,6 +381,29 @@ export function refreshReadyProposalXdr(contractId: string, proposalId: string):
   );
 }
 
+/** Mirrors GET /commitments/:contractId/oracle-config. `config` is null for a plain deal with no FX conversion. */
+export interface OracleConfig {
+  oracleContract: string;
+  priceAsset: string;
+  maxAgeSecs: string;
+  denominatedAmount: string;
+}
+
+/** Live on-chain read of the commitment's oracle config (PRD §16.3 / §4.2 option (b)). */
+export function getOracleConfig(contractId: string): Promise<{ config: OracleConfig | null }> {
+  return get<{ config: OracleConfig | null }>(`/commitments/${encodeURIComponent(contractId)}/oracle-config`);
+}
+
+/**
+ * A genuinely live Reflector quote, read through the contract on every
+ * call (never cached by the API). Rejects when the quote is stale, missing,
+ * or no oracle is configured; the API answers those as a 409 with the
+ * contract's own error name.
+ */
+export function getOracleRate(contractId: string): Promise<{ price: string; timestamp: string }> {
+  return get<{ price: string; timestamp: string }>(`/commitments/${encodeURIComponent(contractId)}/oracle-rate`);
+}
+
 /** Mirrors api/src/mediationRoutes.ts's serialized entry (issue #582). */
 export interface MediationEntry {
   id: string;
@@ -452,6 +482,9 @@ export interface PayoutRow {
   phone: string | null;
   needsPhoneCorrection: boolean;
   escalated: boolean;
+  batchId?: string | null;
+  batchStatus?: "pending_approval" | "approved" | "rejected" | null;
+  txHash?: string | null;
   updatedAt: string;
 }
 
@@ -495,4 +528,17 @@ export function payoutAction(
   body: { phoneNumber?: string; reason?: string } = {},
 ): Promise<{ ok: true }> {
   return payoutRequest(`/payouts/${payoutId}/${action}`, session, body);
+}
+
+/** One cooperative signature approves a settlement batch before its payouts are released (#518). */
+export function approvePayoutBatch(
+  contractId: string,
+  batchId: string,
+  session: PayoutSession,
+): Promise<{ ok: true }> {
+  return payoutRequest(
+    `/commitments/${encodeURIComponent(contractId)}/payout-batches/${encodeURIComponent(batchId)}/approve`,
+    session,
+    {},
+  );
 }

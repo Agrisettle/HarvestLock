@@ -77,11 +77,11 @@ its lease until it expires, and is then retried by another worker.
 
 Operator key only (`x-operator-key`):
 
-- `GET /admin/jobs/summary`: counts per job and status, with the oldest
+- `GET /v1/admin/jobs/summary`: counts per job and status, with the oldest
   unfinished one.
-- `GET /admin/jobs?status=dead&name=&limit=`: jobs, dead ones by default,
+- `GET /v1/admin/jobs?status=dead&name=&limit=`: jobs, dead ones by default,
   most recently updated first, with `lastError` and `payload`.
-- `POST /admin/jobs/:id/retry`: puts a dead job back on the queue with
+- `POST /v1/admin/jobs/:id/retry`: puts a dead job back on the queue with
   fresh attempts.
 
 There's no screen for this yet; the Postman collection's "Background jobs"

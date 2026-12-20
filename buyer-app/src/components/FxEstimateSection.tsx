@@ -3,6 +3,7 @@ import type { CommitmentDetail, OracleConfig } from "../api";
 import { getOracleConfig, getOracleRate } from "../api";
 import { formatTokenAmount } from "../amount";
 import { FX_ESTIMATE_BAND_BPS, fxEstimate } from "../fxEstimate";
+import { FxScenarioSimulator } from "./FxScenarioSimulator";
 
 /**
  * Statuses where no FX conversion will ever run: the deal ended without
@@ -100,6 +101,16 @@ export function FxEstimateSection({ commitment, contractId }: { commitment: Comm
         )}
         {state.kind === "estimate" && <EstimateBody commitment={commitment} {...state} />}
       </div>
+      {/* Outside the live region: moving the slider shouldn't re-announce the whole estimate. */}
+      {state.kind === "estimate" && (
+        <FxScenarioSimulator
+          denominatedAmount={BigInt(state.config.denominatedAmount)}
+          price={state.price}
+          priceAsset={state.config.priceAsset}
+          escrowed={BigInt(commitment.total_amount)}
+          settlementBps={commitment.status === "Delivered" ? commitment.settlement_bps : 10_000}
+        />
+      )}
     </section>
   );
 }

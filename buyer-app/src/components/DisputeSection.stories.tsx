@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { fn } from 'storybook/test';
 import type { CommitmentDetail as CommitmentDetailType } from '../api';
 import { DisputeSection } from './DisputeSection';
+import { actions, noActions } from '../testActions';
 
 const baseCommitment: CommitmentDetailType = {
   status: 'Locked',
@@ -50,6 +51,7 @@ const meta = {
     commitment: baseCommitment,
     contractId,
     walletAddress: buyer,
+    actions: actions(['flag_dispute']),
     onDisputeChanged: fn(),
   },
 } satisfies Meta<typeof DisputeSection>;
@@ -59,18 +61,21 @@ type Story = StoryObj<typeof meta>;
 
 export const NoWalletConnected: Story = {
   args: {
+    actions: null,
     walletAddress: null,
   },
 };
 
 export const NotAParty: Story = {
   args: {
+    actions: noActions(),
     walletAddress: stranger,
   },
 };
 
 export const NotDisputable: Story = {
   args: {
+    actions: noActions(),
     commitment: { ...baseCommitment, status: 'Draft' },
   },
 };
@@ -85,6 +90,7 @@ export const DisputeInProgressLocked: Story = {
 
 export const AlreadyDisputed: Story = {
   args: {
+    actions: actions(['resolve_dispute']),
     commitment: { ...baseCommitment, status: 'Disputed' },
   },
 };

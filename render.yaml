@@ -41,13 +41,25 @@ services:
         sync: false
       - key: PORT
         value: "3000"
-      # Member payouts, see api/.env.example. SDP_API_KEY and OPERATOR_API_KEY
-      # are secrets: set them in the dashboard, never here.
+      # Member payouts, see api/.env.example. SDP credentials, the webhook
+      # secret and OPERATOR_API_KEY are secrets: set them in the dashboard.
       - key: SDP_MODE
         value: "off"
       - key: SDP_BASE_URL
         sync: false
+      - key: SDP_TENANT_NAME
+        sync: false
       - key: SDP_API_KEY
+        sync: false
+      - key: SDP_OPERATOR_EMAIL
+        sync: false
+      - key: SDP_OPERATOR_PASSWORD
+        sync: false
+      - key: SDP_ASSET_ID
+        sync: false
+      - key: SDP_WALLET_ID
+        sync: false
+      - key: SDP_WEBHOOK_SECRET
         sync: false
       - key: OPERATOR_API_KEY
         sync: false

@@ -33,6 +33,7 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
         roles: resolve(import.meta.dirname, 'roles.html'),
+        commitment: resolve(import.meta.dirname, 'commitment.html'),
       },
     },
   },

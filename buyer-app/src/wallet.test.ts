@@ -65,3 +65,51 @@ describe("wallet timeouts", () => {
   // isFreighterAvailable/connectWallet get theirs because their windows
   // are 3s/10s, cheap enough to actually wait out.
 });
+
+describe("multi-wallet Stellar Wallets Kit support (issue #585)", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+  });
+
+  it("remembers the last selected wallet and supports xBull and Ledger signAuthEntry", async () => {
+    const { registerWalletAdapter, connectWallet, signAuthEntry, getSelectedWalletId } = await import("./wallet");
+    registerWalletAdapter({
+      id: "xbull",
+      isAvailable: async () => true,
+      getNetworkPassphrase: async () => "Test SDF Network ; September 2015",
+      connect: async () => "GXBULL123",
+      signTransaction: async (xdr) => `xbull:${xdr}`,
+      signAuthEntry: async (entry) => `xbull-auth:${entry}`,
+    });
+    registerWalletAdapter({
+      id: "ledger",
+      isAvailable: async () => true,
+      getNetworkPassphrase: async () => "Test SDF Network ; September 2015",
+      connect: async () => "GLEDGER123",
+      signTransaction: async (xdr) => `ledger:${xdr}`,
+      signAuthEntry: async (entry) => `ledger-auth:${entry}`,
+    });
+
+    await expect(connectWallet("xbull")).resolves.toBe("GXBULL123");
+    expect(getSelectedWalletId()).toBe("xbull");
+    await expect(signAuthEntry("ENTRY1", "GXBULL123")).resolves.toBe("xbull-auth:ENTRY1");
+
+    await expect(connectWallet("ledger")).resolves.toBe("GLEDGER123");
+    expect(getSelectedWalletId()).toBe("ledger");
+    await expect(signAuthEntry("ENTRY2", "GLEDGER123")).resolves.toBe("ledger-auth:ENTRY2");
+  });
+
+  it("rejects when a wallet is on the wrong network", async () => {
+    const { registerWalletAdapter, connectWallet } = await import("./wallet");
+    registerWalletAdapter({
+      id: "albedo",
+      isAvailable: async () => true,
+      getNetworkPassphrase: async () => "Public Global Stellar Network ; September 2015",
+      connect: async () => "GALBEDO",
+      signTransaction: async (xdr) => xdr,
+    });
+
+    await expect(connectWallet("albedo")).rejects.toThrow(/Wallet network mismatch/);
+  });
+});
