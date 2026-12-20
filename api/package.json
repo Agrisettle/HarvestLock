@@ -10,6 +10,8 @@
     "migrate": "tsx src/db/migrate.ts",
     "payouts": "tsx src/payouts/job.ts",
     "payouts:prod": "node dist/payouts/job.js",
+    "worker": "tsx src/worker.ts",
+    "worker:prod": "node dist/worker.js",
     "migrate:prod": "node dist/db/migrate.js",
     "load-test": "tsx scripts/load-test.ts",
     "key-recovery-exercise": "tsx scripts/key-recovery-exercise.ts",
@@ -35,6 +37,7 @@
     "@stellar/stellar-sdk": "^17.5.0",
     "dotenv": "^18.0.10",
     "fastify": "^5.12.9",
+    "intl-messageformat": "^12.2.2",
     "pg": "^8.23.1"
   },
   "devDependencies": {

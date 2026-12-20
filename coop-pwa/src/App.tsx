@@ -15,8 +15,16 @@ import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
 import { OfflineQueueBanner } from "./components/OfflineQueueBanner";
 import { LanguagePicker } from "./components/LanguagePicker";
+import { VoiceGuideToggle } from "./components/VoiceGuideToggle";
+import { TapToHear } from "./components/TapToHear";
 import { I18nProvider, useI18n } from "./i18n";
 import { enqueueClaim, listQueuedClaims, removeQueuedClaim, isOfflineError, type QueuedClaim } from "./offlineQueue";
+import {
+  readVoiceModeEnabled,
+  writeVoiceModeEnabled,
+  readIconFirstLayout,
+  writeIconFirstLayout,
+} from "./voiceGuide";
 
 export default function App() {
   return (
@@ -28,6 +36,16 @@ export default function App() {
 
 function AppContent() {
   const { t } = useI18n();
+  const [voiceEnabled, setVoiceEnabled] = useState(readVoiceModeEnabled);
+  const [iconFirst, setIconFirst] = useState(readIconFirstLayout);
+  function toggleVoiceEnabled(enabled: boolean) {
+    setVoiceEnabled(enabled);
+    writeVoiceModeEnabled(enabled);
+  }
+  function toggleIconFirst(enabled: boolean) {
+    setIconFirst(enabled);
+    writeIconFirstLayout(enabled);
+  }
   const [commitments, setCommitments] = useState<CommitmentSummary[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(true);
@@ -272,9 +290,17 @@ function AppContent() {
       <a href="#main-content" className="skip-link">
         {t("app.skipToContent")}
       </a>
-      <header className="app-header">
-        <h1>{t("app.title")}</h1>
+      <header className={iconFirst ? "app-header app-header-icon-first" : "app-header"}>
+        <TapToHear promptKey="nav-dashboard" voiceEnabled={voiceEnabled} iconFirst={iconFirst}>
+          <h1>{t("app.title")}</h1>
+        </TapToHear>
         <div className="header-actions">
+          <VoiceGuideToggle
+            voiceEnabled={voiceEnabled}
+            iconFirst={iconFirst}
+            onToggleVoice={toggleVoiceEnabled}
+            onToggleIconFirst={toggleIconFirst}
+          />
           <LanguagePicker />
           <span className="tag">{t("app.tag")}</span>
           {walletAddress ? (

@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
@@ -34,6 +35,17 @@ export default defineConfig({
   define: {
     "import.meta.env.VITE_BUILD_SHA": JSON.stringify(buildSha()),
   },
+  build: {
+    rollupOptions: {
+      input: {
+        main: resolve(import.meta.dirname, "index.html"),
+        // The SMS claim landing page (#520) is a separate, tiny entry so it
+        // stays under the 150 KB low-bandwidth target without loading the
+        // dashboard, wallet SDK or service worker UI.
+        claim: resolve(import.meta.dirname, "claim.html"),
+      },
+    },
+  },
   plugins: [
     react(),
     // PRD §7/§16.3's "connectivity loss at depot" edge case, finally
@@ -62,7 +74,7 @@ export default defineConfig({
         // cached (this dashboard shows live chain/DB state; a stale
         // cached commitment status would be actively misleading, worse
         // than an honest "you're offline" failure).
-        globPatterns: ["**/*.{js,css,html,png,svg}"],
+        globPatterns: ["**/*.{js,css,html,png,svg,wav,mp3}"],
       },
     }),
   ],

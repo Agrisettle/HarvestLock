@@ -2,17 +2,16 @@ import { useCallback, useEffect, useState } from "react";
 import type { MultisigProposal, CommitmentDetail as CommitmentDetailType } from "../api";
 import { getReassignBuyerProposal, proposeReassignBuyer, refreshReadyProposalXdr, signMultisigProposal, submitTx } from "../api";
 import { useI18n } from "../i18n";
+import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
+import { StandingBadge } from "./StandingBadge";
 
-/** Mirrors lib.rs's reassign_buyer() reachable-state range — same as cancel()'s, Draft through ReadyForDelivery. */
-const REASSIGNABLE_STATUSES = new Set([
-  "Draft",
-  "Locked",
-  "Advance1Released",
-  "CheckpointPassed",
-  "Advance2Released",
-  "ReadyForDelivery",
-]);
+// A Stellar G... public key is exactly 56 base32 characters -- cheap
+// enough to check client-side before firing off a standing lookup on
+// every keystroke of a still-incomplete address (issue #572).
+function looksLikeStellarAddress(value: string): boolean {
+  return /^G[A-Z2-7]{55}$/.test(value.trim());
+}
 
 /**
  * The staged multi-party `reassign_buyer` UX (api/HANDOFF.md) — same
@@ -38,11 +37,13 @@ const REASSIGNABLE_STATUSES = new Set([
  */
 export function ReassignBuyerSection({
   commitment,
+  actions,
   contractId,
   walletAddress,
   onReassigned,
 }: {
   commitment: CommitmentDetailType;
+  actions: AvailableActions | null;
   contractId: string;
   walletAddress: string | null;
   onReassigned: () => void;
@@ -54,7 +55,7 @@ export function ReassignBuyerSection({
   const [error, setError] = useState<string | null>(null);
   const [justApproved, setJustApproved] = useState(false);
 
-  const reassignable = REASSIGNABLE_STATUSES.has(commitment.status);
+  const reassignable = actions?.reassign_buyer.allowed ?? false;
 
   const refresh = useCallback(() => {
     if (!reassignable) {
@@ -140,6 +141,7 @@ export function ReassignBuyerSection({
             placeholder={t("reassign.placeholder")}
             spellCheck={false}
           />
+          {looksLikeStellarAddress(newBuyerInput) && <StandingBadge address={newBuyerInput.trim()} />}
           <button className="action-button secondary" type="submit" disabled={busy || !newBuyerInput.trim()}>
             {busy ? t("reassign.proposing") : t("reassign.propose")}
           </button>

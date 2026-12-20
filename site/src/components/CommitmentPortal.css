@@ -1,0 +1,70 @@
+.portal {
+  max-width: 48rem;
+  margin: 2rem auto;
+  padding: 1.5rem;
+  font-family: system-ui, sans-serif;
+}
+
+.portal--error {
+  color: var(--color-danger, #b91c1c);
+}
+
+.portal-terms {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+
+.portal-term dt {
+  font-size: 0.875rem;
+  color: var(--color-muted, #6b7280);
+}
+
+.portal-term dd {
+  margin: 0;
+  font-family: monospace;
+  word-break: break-all;
+}
+
+.portal-status {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.25rem;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.portal-status--settled,
+.portal-status--released {
+  background: var(--color-success-bg, #dcfce7);
+  color: var(--color-success, #166534);
+}
+
+.portal-status--disputed {
+  background: var(--color-warning-bg, #fef3c7);
+  color: var(--color-warning, #92400e);
+}
+
+.portal-status--cancelled {
+  background: var(--color-muted-bg, #f3f4f6);
+  color: var(--color-muted, #6b7280);
+}
+
+.portal-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-left: 2px solid var(--color-border, #d1d5db);
+}
+
+.portal-timeline-event {
+  padding: 0.5rem 0 0.5rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.portal-timeline-label {
+  font-weight: 500;
+}

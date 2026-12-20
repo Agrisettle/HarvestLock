@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, listPayouts, payoutAction, type PayoutRow, type PayoutSession } from "../api";
+import { ApiError, approvePayoutBatch, listPayouts, payoutAction, type PayoutRow, type PayoutSession } from "../api";
 import { signMessage } from "../wallet";
 import { formatTokenAmount } from "../amount";
 import { useI18n } from "../i18n";
@@ -84,6 +84,7 @@ export function PayoutBoard({ contractId, walletAddress }: { contractId: string;
 
   const payouts = snapshot?.payouts ?? [];
   const waiting = payouts.filter((p) => !FINAL.includes(p.status)).length;
+  const pendingBatch = payouts.find((p) => p.batchId && p.batchStatus === "pending_approval");
   const dates = new Intl.DateTimeFormat(intlLocale, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
   const locked = busy || !online;
 
@@ -101,6 +102,18 @@ export function PayoutBoard({ contractId, walletAddress }: { contractId: string;
       )}
       {snapshot && (
         <>
+          {pendingBatch?.batchId && (
+            <div className="payouts-batch-approval">
+              <p>{t("payouts.batchPending")}</p>
+              <button
+                type="button"
+                disabled={locked}
+                onClick={() => void run((s) => approvePayoutBatch(contractId, pendingBatch.batchId!, s))}
+              >
+                {t("payouts.approveBatch")}
+              </button>
+            </div>
+          )}
           <p>
             {payouts.length === 0
               ? t("payouts.none")

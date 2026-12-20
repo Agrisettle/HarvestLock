@@ -957,32 +957,73 @@ on, logs carry `trace_id`, and responses carry `x-trace-id` (and
 `traceId` in error bodies). Local Jaeger steps are in
 [`../docs/tracing.md`](../docs/tracing.md).
 
+## Background jobs
+
+Payouts, reconciliation and nightly maintenance run as durable jobs in
+Postgres (`src/jobs/`, migration `022_jobs.sql`, issue #588), claimed by a
+separate worker process (`npm run worker`; `harvestlock-worker` in
+`render.yaml`). A job interrupted by a deploy or crash is retried once its
+lease expires. Failures back off exponentially, and a job out of attempts
+is kept as dead for the operator: `GET /v1/admin/jobs`,
+`GET /v1/admin/jobs/summary` and `POST /v1/admin/jobs/:id/retry` (operator key).
+See [`../docs/job-queue.md`](../docs/job-queue.md). `test/jobs.test.ts`
+needs Postgres.
+
 ## Member payouts
 
-`SDP_MODE` is `off`, `sandbox` or `live` (see `.env.example`). `live` is a stub
-until the SDP client (#517) is merged: the API refuses to boot with it.
+`SDP_MODE` is `off`, `sandbox` or `live` (see `.env.example`). `live` implements
+the typed SDP client in `src/sdp/client.ts` (#517): auth (API key or operator
+login), disbursement create/instructions/start, receiver polling, retries with
+idempotency keys derived from commitment/member hash/tranche, and typed errors.
 
 | Route | Who |
 |---|---|
 | `GET /commitments/:contractId/payouts` | cooperative, operator |
 | `POST /commitments/:contractId/payouts` `{tranche, amount}` | operator |
+| `POST /commitments/:contractId/payout-batches/:batchId/approve` | cooperative (one SEP-53 signature) |
 | `POST /payouts/:payoutId/phone` `{phoneNumber}` | cooperative, operator |
 | `POST /payouts/:payoutId/resend` | cooperative, operator |
 | `POST /payouts/:payoutId/cash` and `/return` `{reason}` | cooperative, operator |
 | `GET /commitments/:contractId/reconciliation` | cooperative, operator |
+| `GET /payouts/claim/:token` and `POST .../choice` `{choice}` | public bearer token (returns no phone/hash) |
+| `POST /webhooks/sdp` | SDP HMAC signature + timestamp window |
+
+On a `Settled` commitment, `observeCommitment` creates one remainder batch with
+largest-remainder member payouts whose sum equals the cooperative payout (#518).
+Replays find the existing batch. The worker sends nothing until the cooperative
+approves the batch with its signature.
+
+`POST /webhooks/sdp` verifies `X-SDP-Signature: sha256=<HMAC-SHA256(secret,
+timestamp + "." + rawBody)>` and a ±5 minute `X-SDP-Timestamp` window, stores
+each event id once for replay protection, ignores stale/out-of-order events,
+and rejects unknown payment ids with 404 (#519).
+
+Every new payout gets a random claim token in `payout_invites` (#520). The
+public claim routes return amount, tranche and source commitment, never a phone
+number or member hash, and record one `cash_out` or `keep` choice.
 
 The operator sends `x-operator-key`. A cooperative (a `G...` account) signs
 `HarvestLock:payouts:<contractId>:<ms timestamp>` with SEP-53 and sends
 `x-timestamp` and `x-signature`.
 
-Two scheduled commands do the work; neither is scheduled by `render.yaml`:
+Two jobs do the work. The background worker (`npm run worker`, the
+`harvestlock-worker` service in `render.yaml`, [`../docs/job-queue.md`](../docs/job-queue.md))
+schedules both while `SDP_MODE` isn't `off`. Each can also be run by hand:
 
-- `npm run payouts -- run` (every few minutes): send, poll, retry after 1 h, 6 h
-  and 24 h, remind unclaimed members every 2 days, escalate.
-- `npm run payouts -- reconcile` (daily): compare chain, provider and records,
-  store a report and exit non-zero with an `ALERT` line on any mismatch.
+- `payouts.run`, or `npm run payouts -- run` (every `PAYOUTS_EVERY_MINUTES`,
+  default 5): send, poll, retry after 1 h, 6 h and 24 h, remind unclaimed
+  members every 2 days, escalate.
+- `payouts.reconcile`, or `npm run payouts -- reconcile` (daily): compare chain,
+  provider and records, and store a report. Any mismatch logs an `ALERT` line;
+  by hand the command also exits non-zero. A commitment whose reconciliation
+  couldn't run fails the job, so the queue retries it with backoff.
 
 Payout states: `pending`, `paid`, `failed`, `unclaimed`, `reissued`, `returned`,
 `paid_cash`. Every move is written to `payout_transitions`. Escalation flags the
 payout on the board and logs it; no message is sent to the lead. The reminder SMS
 is English only and has not had the translation review the other templates had.
+
+**Still not done:** no live SDP call has been run against a real tenant from
+this repo (tests use a recorded/fake SDP transport); TIRM screening is still
+required before any real payout; the claim page copy has English, Hausa, Yoruba
+and Igbo drafts that still need native-speaker review.
