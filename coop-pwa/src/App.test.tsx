@@ -1,10 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IDBFactory } from "fake-indexeddb";
 import App from "./App";
 import type { CommitmentDetail, CommitmentSummary } from "./api";
 import * as wallet from "./wallet";
+import type { ActionName } from "./availableActions";
+import { withAvailableActions } from "./testActions";
 import { enqueueClaim, listQueuedClaims } from "./offlineQueue";
 
 // wallet.ts talks to the real Freighter browser extension, which doesn't
@@ -17,6 +19,7 @@ import { enqueueClaim, listQueuedClaims } from "./offlineQueue";
 vi.mock("./wallet", () => ({
   connectWallet: vi.fn(),
   signTransactionXdr: vi.fn(),
+  signMessage: vi.fn(),
 }));
 
 /**
@@ -105,11 +108,25 @@ function allocationNotSetResponse() {
   );
 }
 
-let fetchMock: ReturnType<typeof vi.fn>;
+// What the API would say the connected wallet may do; tests override it.
+let allowedActions: ActionName[] = [];
+let fetchMock: Mock<typeof fetch>;
 
 beforeEach(() => {
+  allowedActions = ["claim_advance_1", "cancel", "reassign_buyer", "flag_dispute"];
   fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal(
+    "fetch",
+    withAvailableActions(
+      (...args: Parameters<typeof fetch>) =>
+        String(args[0]).endsWith("/oracle-config")
+          ? Promise.resolve(jsonResponse({ config: null }))
+          : String(args[0]).endsWith("/mediation")
+            ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))
+            : (fetchMock as unknown as typeof fetch)(...args),
+      () => allowedActions,
+    ),
+  );
   vi.mocked(wallet.connectWallet).mockReset();
   vi.mocked(wallet.signTransactionXdr).mockReset();
   // App reads the offline queue from IndexedDB on mount -- a fresh
@@ -290,6 +307,7 @@ describe("App", () => {
   it("claims tranche 2 through the same build -> sign -> submit -> refresh path", async () => {
     const openDetail: CommitmentDetail = { ...detail, advance2_deadline: String(Math.floor(Date.now() / 1000) + 3600) };
     const claimedDetail: CommitmentDetail = { ...openDetail, advance2_claimed: true };
+    allowedActions = ["claim_advance_2", "cancel", "reassign_buyer", "flag_dispute"];
 
     fetchMock.mockResolvedValueOnce(jsonResponse([summary]));
     fetchMock.mockResolvedValueOnce(jsonResponse(openDetail));
@@ -365,7 +383,7 @@ describe("App", () => {
     const secondDetail: CommitmentDetail = { ...detail, buyer: "GBUYER2" };
 
     let firstDetailReads = 0;
-    fetchMock.mockImplementation((url: string | URL) => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
       if (u.includes("/commitments?")) return Promise.resolve(jsonResponse([summary, secondSummary]));
       if (u.includes("/tx/cancel/propose") || u.includes("/tx/reassign-buyer/propose")) {
@@ -471,9 +489,9 @@ describe("App", () => {
 
       fetchMock.mockResolvedValueOnce(jsonResponse([summary])); // initial list
       fetchMock.mockResolvedValueOnce(jsonResponse(openDetail)); // click row -> detail
-      fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection poll
-      fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection poll
-      fetchMock.mockResolvedValueOnce(allocationNotSetResponse()); // AllocationLedgerSection's background read -- unconditional, unlike the two polls above
+      fetchMock.mockResolvedValueOnce(allocationNotSetResponse()); // AllocationLedgerSection's background read -- unconditional, so it goes first
+      fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // CancelSection poll (starts once the API says cancel is allowed)
+      fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null })); // ReassignBuyerSection poll (same)
       // buildTx never even reaches the network -- the exact failure mode
       // isOfflineError exists to detect, not a rejection the server sent back.
       // (buildTx retries a transport failure, so all three attempts fail.)

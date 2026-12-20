@@ -117,6 +117,36 @@ export function smsProviderFromEnv(env: NodeJS.ProcessEnv = process.env): SmsPro
 }
 
 /**
+ * Termii's delivery-receipt webhook body (https://developers.termii.com/
+ * dlr -- "Delivery Reports"). `message_id` is the same id `send()` above
+ * returned, which is how a receipt is matched back to a queued
+ * sms_messages row.
+ */
+export interface TermiiDlrPayload {
+  message_id?: string;
+  status?: string;
+}
+
+/**
+ * Termii's own terminal statuses, mapped to this app's two outcomes. Any
+ * other value (queued/submitted/in-progress states Termii may still send
+ * before a terminal one) is ignored by the caller rather than guessed at.
+ */
+export function mapTermiiDlrStatus(status: string | undefined): "delivered" | "dlr_failed" | null {
+  switch ((status ?? "").trim().toUpperCase()) {
+    case "DELIVERED":
+      return "delivered";
+    case "EXPIRED":
+    case "UNDELIVERABLE":
+    case "REJECTED":
+    case "FAILED":
+      return "dlr_failed";
+    default:
+      return null;
+  }
+}
+
+/**
  * Normalizes the free-text phone numbers the allocation form collects
  * into the digits-only international form gateways expect. Nigeria-only
  * on purpose (the pilot's geography): 0XXXXXXXXXX (11 digits) and

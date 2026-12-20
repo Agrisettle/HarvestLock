@@ -1,8 +1,11 @@
 import {
+  Address,
   Contract,
+  FeeBumpTransaction,
   TransactionBuilder,
   BASE_FEE,
   rpc,
+  scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
 import { server, networkPassphrase } from "./rpc.js";
@@ -123,4 +126,36 @@ export async function getTransactionStatus(hash: string): Promise<"PENDING" | "S
   if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) return "SUCCESS";
   if (result.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return "PENDING";
   return "FAILED";
+}
+
+export interface ContractInvocation {
+  status: "SUCCESS" | "FAILED" | "NOT_FOUND";
+  /** Set for a successful single contract call: what it called, and with what. */
+  call?: { contractId: string; functionName: string; args: unknown[] };
+}
+
+/**
+ * Reads back what a confirmed transaction invoked, so a record kept off
+ * chain (an arbiter's ruling text, issue #580) can be tied to the exact
+ * call that carried it out. Fee-bumped envelopes are unwrapped.
+ */
+export async function getContractInvocation(hash: string): Promise<ContractInvocation> {
+  const result = await server.getTransaction(hash);
+  if (result.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return { status: "NOT_FOUND" };
+  if (result.status !== rpc.Api.GetTransactionStatus.SUCCESS) return { status: "FAILED" };
+  const parsed = TransactionBuilder.fromXDR(result.envelopeXdr, networkPassphrase);
+  const tx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
+  const op = tx.operations.length === 1 ? tx.operations[0] : undefined;
+  if (op?.type !== "invokeHostFunction" || op.func.type !== "hostFunctionTypeInvokeContract") {
+    return { status: "SUCCESS" };
+  }
+  const call = op.func.invokeContract;
+  return {
+    status: "SUCCESS",
+    call: {
+      contractId: Address.fromScAddress(call.contractAddress).toString(),
+      functionName: call.functionName.toString(),
+      args: call.args.map((a) => scValToNative(a)),
+    },
+  };
 }

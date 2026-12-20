@@ -293,6 +293,47 @@ oracle, an asset the oracle doesn't quote, or a quote older than
 404 if the commitment's contract was never initialized), not a
 quietly-wrong number and not an opaque 500.
 
+**Public impact statistics** (`GET /stats`, `src/stats.ts`, issue #577):
+commitment counts by live on-chain status, per-token volume committed and
+settled, amounts paid to cooperatives by the contract's own figures, and
+the median observed time from delivery to settlement. Recomputed at most
+once a day, because a run reads every known commitment's state from
+chain. Concurrent requests share one recompute, and a failed recompute
+keeps serving the previous figures. Each response names its network.
+Payments to member farmers are `null` until SDP is integrated. The method
+for every figure is in [`../docs/impact-stats.md`](../docs/impact-stats.md);
+the public site's "By the numbers" section reads this route.
+`test/stats.test.ts` is network-free (pure functions plus the route with
+an injected loader).
+
+**Dispute evidence and timeline** (`src/evidence.ts`, `src/evidenceRoutes.ts`,
+`src/db/evidence.ts`, migration `018_dispute_evidence.sql`, issue #579):
+while a commitment is `Disputed`, its parties submit notes, readings and
+files (`POST /commitments/:contractId/evidence`). Each is signed over its
+content's SHA-256 and can't be edited, only superseded; a trigger rejects
+`UPDATE` and `DELETE` on the tables. `GET .../evidence/timeline` merges
+observed chain events, intake records, the mediation thread and evidence.
+Its readers are the parties and the arbiter (named by the contract's
+`get_escalation_config`/`get_arbiter_config`, read via `getArbiters` in
+`src/stellar/client.ts`) with a ten-minute signed read, or the operator.
+See [`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+`test/evidence.test.ts` needs Postgres and fakes the chain at the module
+boundary.
+
+**Mediation thread** (`src/mediation.ts`, `src/mediationRoutes.ts`,
+`src/db/mediation.ts`, migration `017_mediation.sql`, issue #582): while
+a commitment is `Disputed`, `GET/POST /commitments/:contractId/mediation…`
+hold a per-dispute thread of messages and settlement offers. Every write
+is SEP-53-signed by the party. Accepting an offer stages `resolve_dispute`
+(resume) or `resolve_dispute_split(cooperative_bps)` (split) as a
+multi-party proposal through the same propose/sign/finalize machinery as
+the existing dispute routes. `GET .../tx/resolve-dispute/propose` now also
+returns an active `resolve_dispute_split` proposal. The flow, the exact
+signed text and what isn't built yet are in
+[`../docs/mediation.md`](../docs/mediation.md). `test/mediation.test.ts`
+needs Postgres (like `server.test.ts`) and fakes the chain at the module
+boundary.
+
 **`settle`'s payout math genuinely consumes this now.** PRD §4.2 names
 three different options for who bears FX risk between lock-in and
 settlement; option (b) — buyer tops up or is refunded at settlement —
@@ -904,3 +945,57 @@ which the live end-to-end test caught as a failed assertion, not a crash.
   of real usage.
 See `../TASKS.md` for the full, current backlog and `../HANDOFF.md` for
 project-wide state.
+
+## Member payouts
+
+`SDP_MODE` is `off`, `sandbox` or `live` (see `.env.example`). `live` implements
+the typed SDP client in `src/sdp/client.ts` (#517): auth (API key or operator
+login), disbursement create/instructions/start, receiver polling, retries with
+idempotency keys derived from commitment/member hash/tranche, and typed errors.
+
+| Route | Who |
+|---|---|
+| `GET /commitments/:contractId/payouts` | cooperative, operator |
+| `POST /commitments/:contractId/payouts` `{tranche, amount}` | operator |
+| `POST /commitments/:contractId/payout-batches/:batchId/approve` | cooperative (one SEP-53 signature) |
+| `POST /payouts/:payoutId/phone` `{phoneNumber}` | cooperative, operator |
+| `POST /payouts/:payoutId/resend` | cooperative, operator |
+| `POST /payouts/:payoutId/cash` and `/return` `{reason}` | cooperative, operator |
+| `GET /commitments/:contractId/reconciliation` | cooperative, operator |
+| `GET /payouts/claim/:token` and `POST .../choice` `{choice}` | public bearer token (returns no phone/hash) |
+| `POST /webhooks/sdp` | SDP HMAC signature + timestamp window |
+
+On a `Settled` commitment, `observeCommitment` creates one remainder batch with
+largest-remainder member payouts whose sum equals the cooperative payout (#518).
+Replays find the existing batch. The worker sends nothing until the cooperative
+approves the batch with its signature.
+
+`POST /webhooks/sdp` verifies `X-SDP-Signature: sha256=<HMAC-SHA256(secret,
+timestamp + "." + rawBody)>` and a ±5 minute `X-SDP-Timestamp` window, stores
+each event id once for replay protection, ignores stale/out-of-order events,
+and rejects unknown payment ids with 404 (#519).
+
+Every new payout gets a random claim token in `payout_invites` (#520). The
+public claim routes return amount, tranche and source commitment, never a phone
+number or member hash, and record one `cash_out` or `keep` choice.
+
+The operator sends `x-operator-key`. A cooperative (a `G...` account) signs
+`HarvestLock:payouts:<contractId>:<ms timestamp>` with SEP-53 and sends
+`x-timestamp` and `x-signature`.
+
+Two scheduled commands do the work; neither is scheduled by `render.yaml`:
+
+- `npm run payouts -- run` (every few minutes): send, poll, retry after 1 h, 6 h
+  and 24 h, remind unclaimed members every 2 days, escalate.
+- `npm run payouts -- reconcile` (daily): compare chain, provider and records,
+  store a report and exit non-zero with an `ALERT` line on any mismatch.
+
+Payout states: `pending`, `paid`, `failed`, `unclaimed`, `reissued`, `returned`,
+`paid_cash`. Every move is written to `payout_transitions`. Escalation flags the
+payout on the board and logs it; no message is sent to the lead. The reminder SMS
+is English only and has not had the translation review the other templates had.
+
+**Still not done:** no live SDP call has been run against a real tenant from
+this repo (tests use a recorded/fake SDP transport); TIRM screening is still
+required before any real payout; the claim page copy has English, Hausa, Yoruba
+and Igbo drafts that still need native-speaker review.

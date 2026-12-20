@@ -1,0 +1,126 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  background: #f3f1e9;
+  color: #121a16;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.claim-page {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+.claim-header {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+h1 {
+  font-size: 1.5rem;
+  margin: 0 0 0.5rem;
+}
+.claim-subtitle {
+  margin: 0;
+  line-height: 1.45;
+}
+.claim-language select {
+  min-height: 44px;
+  font-size: 1rem;
+  padding: 0.35rem;
+}
+.claim-card {
+  background: #fff;
+  border: 1px solid #5c6b62;
+  border-radius: 8px;
+  padding: 1rem;
+}
+.claim-amount-label {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.claim-amount {
+  margin: 0.25rem 0 1rem;
+  font-size: 2rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.claim-details {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0 0 1rem;
+}
+.claim-details dt {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.claim-details dd {
+  margin: 0.1rem 0 0;
+  overflow-wrap: anywhere;
+}
+.claim-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+}
+.claim-choice {
+  display: grid;
+  gap: 0.6rem;
+}
+.claim-choice button {
+  display: grid;
+  gap: 0.2rem;
+  text-align: left;
+  min-height: 56px;
+  padding: 0.75rem;
+  border: 1px solid #121a16;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.claim-choice button strong {
+  font-size: 1.05rem;
+}
+.claim-choice button span {
+  font-size: 0.9rem;
+}
+.claim-choice button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.claim-status,
+.claim-chosen {
+  padding: 0.75rem;
+  border-radius: 6px;
+  background: #e6efe9;
+}
+.claim-error {
+  padding: 0.75rem;
+  border-radius: 6px;
+  background: #ffe8e6;
+  border: 1px solid #9b1c1c;
+}
+.claim-error button {
+  min-height: 44px;
+  padding: 0.4rem 0.8rem;
+  font: inherit;
+  cursor: pointer;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

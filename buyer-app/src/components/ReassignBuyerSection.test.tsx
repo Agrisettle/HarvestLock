@@ -3,6 +3,7 @@ import { expectNoA11yViolations } from "../a11y";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
+import { allActions, noActions } from "../testActions";
 import type { CommitmentDetail } from "../api";
 import * as wallet from "../wallet";
 
@@ -73,15 +74,15 @@ beforeEach(() => {
 describe("ReassignBuyerSection", () => {
   it("renders nothing when no wallet is connected", () => {
     const { container } = render(
-      <ReassignBuyerSection commitment={baseCommitment} contractId="CXXX" walletAddress={null} onReassigned={vi.fn()} />,
+      <ReassignBuyerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={null} onReassigned={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("renders nothing once the commitment is Delivered -- past reassign_buyer()'s reachable range", () => {
+  it("renders nothing when the API disallows the action once Delivered -- past reassign_buyer()'s reachable range", () => {
     const delivered = { ...baseCommitment, status: "Delivered" };
     const { container } = render(
-      <ReassignBuyerSection commitment={delivered} contractId="CXXX" walletAddress={baseCommitment.buyer} onReassigned={vi.fn()} />,
+      <ReassignBuyerSection actions={noActions()} commitment={delivered} contractId="CXXX" walletAddress={baseCommitment.buyer} onReassigned={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -89,7 +90,7 @@ describe("ReassignBuyerSection", () => {
   it("renders nothing for a connected wallet that's neither the current buyer nor a pending signer", () => {
     fetchMock.mockResolvedValue(jsonResponse({ proposal: null }));
     const { container } = render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress="GSOMEONE_UNRELATEDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
@@ -118,7 +119,7 @@ describe("ReassignBuyerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <ReassignBuyerSection commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} onReassigned={vi.fn()} />,
+      <ReassignBuyerSection actions={allActions()} commitment={baseCommitment} contractId="CXXX" walletAddress={baseCommitment.buyer} onReassigned={vi.fn()} />,
     );
 
     const input = await screen.findByLabelText("Reassign to a new buyer");
@@ -161,7 +162,7 @@ describe("ReassignBuyerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -198,7 +199,7 @@ describe("ReassignBuyerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.buyer}
@@ -231,7 +232,7 @@ describe("ReassignBuyerSection", () => {
 
     const user = userEvent.setup();
     render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.cooperative}
@@ -248,7 +249,7 @@ describe("ReassignBuyerSection", () => {
   it("labels the group and input, and has no axe violations in the propose form", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: null }));
     const { container } = render(
-      <ReassignBuyerSection
+      <ReassignBuyerSection actions={allActions()}
         commitment={baseCommitment}
         contractId="CXXX"
         walletAddress={baseCommitment.buyer}

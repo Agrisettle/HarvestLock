@@ -324,3 +324,33 @@ pointing at deployment 4 (the pre-two-phase-funding WASM), which made
 every new test fail with `MismatchingParameterLen` until updated to
 deployment 5's hash.
 Before that: `reassign_buyer` (buyer-position assignability) added: its own route, three-party signing verified live via `submitMultiPartyCall` (now extended to support method args). Address-field validation added to `initialize`/`reassign-buyer` (G-addresses), matching the earlier contract-ID fix. Earlier still: core lifecycle (deploy/initialize/lock/claim/reclaim/checkpoint/confirm/settle) built and testnet-verified at both the SDK-wrapper and HTTP layers; `cancel` added and verified live with two genuinely different signers (see `test/helpers.ts`) — the first method needing real multi-party Soroban auth, and the first place the generic single-signer build/submit design didn't just work unchanged.*
+
+## Member payouts (#517-#520)
+
+Built on `feat/sdp-payouts-webhooks-claim-impl`:
+
+- **#517** `src/sdp/client.ts` is the typed SDP client (login/API key, disbursements,
+  instructions CSV, start, receiver polling, retries, typed `SdpError`). The live
+  adapter in `src/payouts/sdp.ts` maps each payout to one SDP disbursement named by
+  the idempotency key `(commitment, member hash, tranche, attempt)`, records the
+  mapping in `sdp_disbursements`, and resumes/finds an existing disbursement on retry.
+  `SDP_MODE=live` now boots on mainnet when config is complete. Tests use a fake
+  SDP transport; no live tenant call was made here.
+- **#518** `settledPayoutAmount` computes what `settle` still owes after claimed
+  advances. `observeCommitment` calls `createSettlementBatch` on `Settled`, using
+  largest-remainder rounding so member payouts sum exactly to the cooperative
+  payout. The batch waits in `pending_approval`; the cooperative approves it with
+  `POST /commitments/:contractId/payout-batches/:batchId/approve` (one SEP-53
+  signature), and the worker skips unapproved batches. `payout_batches`' UNIQUE
+  `(contract_id, tranche)` prevents duplicate batches on settlement replay.
+- **#519** `POST /webhooks/sdp` verifies the HMAC signature and ±5 minute timestamp
+  window, stores event ids in `sdp_webhook_events` for replay protection, ignores
+  older events and terminal-state rollbacks, and returns 404 for unknown payment ids.
+- **#520** Each payout gets a random `payout_invites` token. Public
+  `GET /payouts/claim/:token` reads amount, tranche and source commitment without a
+  phone/hash; `POST .../choice` records `cash_out` or `keep` once. `coop-pwa/claim.html`
+  is a separate low-bandwidth entry with English, Hausa, Yoruba and Igbo draft copy.
+
+**Still open:** live SDP tenant verification, TIRM screening before real payouts,
+scheduling the `payouts` commands, and native-speaker review of the claim copy.
+Migration `017_sdp_payouts_webhooks_claim.sql` adds the tables/columns.

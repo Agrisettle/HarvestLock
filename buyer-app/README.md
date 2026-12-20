@@ -205,6 +205,39 @@ points to the estimate on the new commitment's page. Checked in a real
 headless Chromium against mocked API responses, not against live
 Reflector.
 
+**Dispute timeline** (`src/components/EvidenceTimeline.tsx`, `src/evidence.ts`,
+issue #579): in the dispute section while a commitment is `Disputed`.
+After one wallet signature (good for ten minutes), the party sees chain
+events, warehouse intake, the mediation thread and every party's
+evidence in one list. It can add a note, a reading or a photo or
+document of up to 2 MB, each signed over its SHA-256, and can correct its
+own entries by superseding them. `src/evidence.ts` is byte-identical
+across buyer-app, coop-pwa and warehouse-app. See
+[`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+**FX scenario simulator** (`src/components/FxScenarioSimulator.tsx`,
+`fxScenario` in `src/fxEstimate.ts`, issue #576): under the FX estimate,
+a table of what each party gets with no move and with the price asset
+±10/30/50% against the settlement token, plus a slider (-90% to +200%)
+for any other move. The cooperative's amount in the price asset is fixed
+(PRD §4.2 option (b)); the buyer's total, and the top-up or refund
+against the escrowed `total_amount`, move with the rate. The scenario
+rate goes through `fxEstimate`'s own conversion, so the simulator and
+the estimate can't disagree. The slider sits outside the estimate's live
+region, so moving it doesn't re-announce the whole estimate. Not
+modelled, because the API doesn't expose them: an agreed FX collar
+(`fx_floor`/`fx_cap`), a floor price, and tranches the buyer already
+reclaimed; each can only shrink a top-up, and the copy says so.
+coop-pwa shows the same figures from a checked copy of `fxEstimate.ts`.
+**Mediation thread** (`src/components/MediationThread.tsx`, `src/mediation.ts`,
+issue #582): inside the dispute section while a commitment is
+`Disputed`, a thread where the parties post messages and settlement
+offers, each signed in Freighter (`signMessage`, SEP-53), since the API
+has no session to identify them. An offer either resumes the deal or
+splits the remaining escrow by a percentage. Another party accepting it
+stages the matching resolution, which the dispute section's existing
+approve/finalize buttons complete; a split's status text says it's a
+split. See [`../docs/mediation.md`](../docs/mediation.md).
+
 **Accessibility pass** (issue #9, alongside coop-pwa and warehouse-app):
 skip-to-content link matching `site/`'s, `<main>` focusable as its
 target, `role="alert"`/`role="status"` on every error, loading and

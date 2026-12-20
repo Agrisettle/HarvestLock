@@ -3,12 +3,7 @@ import type { AllocationMember, CommitmentDetail as CommitmentDetailType } from 
 import { buildSetAllocationTx, getAllocationLedger, submitTx } from "../api";
 import { useI18n } from "../i18n";
 import { signTransactionXdr } from "../wallet";
-
-// Mirrors lib.rs's set_allocation() guard: cooperative-gated, and only
-// reachable before lock() moves the commitment out of Draft (PRD §4.8) —
-// same reasoning as CommitmentDetail's canClaim check, avoiding an action
-// the contract would just reject.
-const SETTABLE_STATUSES = new Set(["Draft"]);
+import type { AvailableActions } from "../availableActions";
 
 interface MemberRow {
   phoneNumber: string;
@@ -36,13 +31,15 @@ function emptyRow(): MemberRow {
  * exists; only the *form* to create one is cooperative-and-pre-lock gated.
  */
 export function AllocationLedgerSection({
-  commitment,
   contractId,
   walletAddress,
+  actions,
 }: {
-  commitment: CommitmentDetailType;
+  /** Kept so callers pass the same props as the other sections; what the wallet may do comes from `actions`. */
+  commitment?: CommitmentDetailType;
   contractId: string;
   walletAddress: string | null;
+  actions: AvailableActions | null;
 }) {
   const { t, intlLocale } = useI18n();
   const [members, setMembers] = useState<AllocationMember[] | null>(null);
@@ -55,8 +52,7 @@ export function AllocationLedgerSection({
   const removeButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const focusAfterRowsChange = useRef<{ kind: "phone" | "remove"; index: number } | null>(null);
 
-  const settable = SETTABLE_STATUSES.has(commitment.status);
-  const isCooperative = walletAddress !== null && walletAddress === commitment.cooperative;
+  const canSetAllocation = actions?.set_allocation.allowed ?? false;
   const percentFormatter = useMemo(
     () =>
       new Intl.NumberFormat(intlLocale, {
@@ -194,7 +190,7 @@ export function AllocationLedgerSection({
         </table>
       )}
 
-      {!hasLedger && isCooperative && settable && (
+      {!hasLedger && canSetAllocation && (
         <form className="allocation-form" onSubmit={handleSubmit}>
           <h2>{t("allocation.formHeading")}</h2>
           {rows.map((row, i) => (

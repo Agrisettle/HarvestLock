@@ -20,6 +20,11 @@ starting point for testing with a Hausa-speaking cooperative.
 | `dispute_flagged` | HarvestLock: An tayar da takaddama. An dakatar da ayyuka har sai an warware ta. | 79 | 1 |
 | `dispute_resolved` | HarvestLock: An warware takaddamar. Ayyuka sun ci gaba kamar yadda aka saba. | 76 | 1 |
 | `settlement_complete` | HarvestLock: An kammala biyan ƙarshe. An tura kuɗin zuwa ƙungiyarku ta haɗin gwiwa. | 83 | 2 |
+| `allocation_recorded` | HarvestLock: Rabonka shine {sharePercent}% na wannan isarwa. Kira {ussdCode}, shigar da PIN {pin} don tabbatarwa. | 107 | 2 |
+
+`{sharePercent}`, `{ussdCode}` and `{pin}` carry the same meaning as the
+English baseline (see sms-templates.md); this row is a draft pending
+native-speaker review, same as the rest of this file.
 
 **Chars** is the length in Unicode characters after NFC normalisation (the
 form a gateway receives). Counts for `delivery_confirmed` include the literal
