@@ -10,6 +10,8 @@ import rateLimit from "@fastify/rate-limit";
 import { STATUS_CODES } from "node:http";
 import { getBuildInfo } from "./buildInfo.js";
 import { registerAdminRoutes } from "./admin/routes.js";
+import { InMemoryReceivablesStore } from "./receivables.js";
+import { registerReceivablesRoutes } from "./receivablesRoutes.js";
 import { StrKey, Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   clearReadCache,
@@ -1915,6 +1917,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   );
 
   registerAdminRoutes(app);
+  registerReceivablesRoutes(app, new InMemoryReceivablesStore());
 
   app.addHook("onClose", async () => {
     await pool.end();
