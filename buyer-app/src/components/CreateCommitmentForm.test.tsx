@@ -1,7 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { CreateCommitmentForm, validateCreateCommitmentFields, parseGradePriceBps, type CreateCommitmentFields } from "./CreateCommitmentForm";
+import {
+  CreateCommitmentForm,
+  computeRung3WorkedExample,
+  validateCreateCommitmentFields,
+  parseGradePriceBps,
+  type CreateCommitmentFields,
+} from "./CreateCommitmentForm";
 import { checkExposure } from "../api";
 
 // #555's exposure check runs on every submit attempt; stub it to "no
@@ -29,6 +35,8 @@ const validFields: CreateCommitmentFields = {
   priceAsset: "",
   oracleMaxAgeSecs: String(60 * 60 * 24),
   denominatedAmount: "",
+  transparencyRung: 1,
+  coopMarginBps: 0,
   rolesAcknowledged: true,
   region: "",
   crop: "",
@@ -460,6 +468,9 @@ describe("CreateCommitmentForm keyboard navigation audit (Issue #73)", { timeout
     expect(fxCheckbox).toHaveFocus();
 
     await user.tab();
+    expect(screen.getByLabelText("Transparency ladder rung")).toHaveFocus();
+
+    await user.tab();
     expect(rolesCheckbox).toHaveFocus();
 
     await user.tab();
@@ -579,4 +590,51 @@ describe("CreateCommitmentForm color contrast & ARIA labeling (Issue #74)", () =
     expect(contrastRatio(goldBright, voidRaised)).toBeGreaterThanOrEqual(3.0); // Button focus outline
     expect(contrastRatio(signal, voidRaised)).toBeGreaterThanOrEqual(3.0); // Error banner border
   });
+});
+
+describe("CreateCommitmentForm Rung 3 margin sharing (#603)", () => {
+  it("computes worked example member amounts matching contract terms", () => {
+    const ex = computeRung3WorkedExample(2000, 750);
+    expect(ex.sampleTotal).toBe(2000);
+    expect(ex.coopMarginAmount).toBe(150);
+    expect(ex.memberPoolAmount).toBe(1850);
+    expect(ex.exampleMember25Pct).toBe(462.5);
+  });
+
+  it("rejects out-of-range cooperative service margin", () => {
+    expect(
+      validateCreateCommitmentFields({ ...validFields, transparencyRung: 3, coopMarginBps: 10_500 }),
+    ).toMatch(/Cooperative service margin/);
+  });
+
+  it("submits transparencyRung=3 and exact coopMarginBps with live worked example", async () => {
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(<CreateCommitmentForm onSubmit={onSubmit} submitting={false} submitError={null} />);
+
+    await user.type(screen.getByLabelText("Cooperative address"), validFields.cooperative);
+    await user.type(screen.getByLabelText("Warehouse operator address"), validFields.warehouseOperator);
+    await user.type(screen.getByLabelText("Token contract address"), validFields.token);
+    await user.type(screen.getByLabelText("Total amount (USDC)"), "1000");
+    await user.type(screen.getByLabelText(/Contracted quantity/), validFields.contractedQuantity);
+    await user.selectOptions(screen.getByLabelText("Transparency ladder rung"), "3");
+
+    const marginInput = screen.getByLabelText("Cooperative service margin (%)");
+    await user.clear(marginInput);
+    await user.type(marginInput, "7.5");
+
+    expect(screen.getByText(/750 bps/)).toBeInTheDocument();
+    expect(screen.getByText(/75\.00 USDC/)).toBeInTheDocument();
+    expect(screen.getByText(/925\.00 USDC/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: /Roles & Responsibilities/ }));
+    await user.click(screen.getByRole("button", { name: "Create commitment" }));
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transparencyRung: 3,
+        coopMarginBps: 750,
+      }),
+    );
+  }, 20_000);
 });

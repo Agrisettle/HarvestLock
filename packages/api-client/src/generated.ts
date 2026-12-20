@@ -65,6 +65,21 @@ export const API_OPERATIONS = [
     "path": "/commitments/{contractId}/allocation"
   },
   {
+    "operationId": "getRungSettings",
+    "method": "GET",
+    "path": "/commitments/{contractId}/rung-settings"
+  },
+  {
+    "operationId": "updateRungSettings",
+    "method": "POST",
+    "path": "/commitments/{contractId}/rung-settings"
+  },
+  {
+    "operationId": "consentRung2",
+    "method": "POST",
+    "path": "/commitments/{contractId}/rung2/consent"
+  },
+  {
     "operationId": "getOracleConfig",
     "method": "GET",
     "path": "/commitments/{contractId}/oracle-config"

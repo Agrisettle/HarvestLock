@@ -458,3 +458,59 @@ export function withdrawMediationOffer(contractId: string, offerId: string, auth
     { authorPublicKey, ...signed },
   );
 }
+export interface AllocationMember {
+  memberHash: string;
+  shareBps: number;
+  payoutAddress?: string | null;
+  hasPayoutRoute?: boolean;
+}
+
+export async function getAllocationLedger(contractId: string): Promise<AllocationMember[] | null> {
+  try {
+    const { members } = await get<{ members: AllocationMember[] }>(
+      `/commitments/${encodeURIComponent(contractId)}/allocation`,
+    );
+    return Array.isArray(members) ? members : null;
+  } catch (err) {
+    if (err instanceof Error && /AllocationNotSet|Error\(Contract, #23\)/.test(err.message)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export interface RungSettings {
+  contractId: string;
+  transparencyRung: 1 | 2 | 3;
+  coopMarginBps: number;
+  rung2CoopConsented: boolean;
+  rung2BuyerConsented: boolean;
+  rung2CoopSignedAt?: string | null;
+  rung2BuyerSignedAt?: string | null;
+  rung2Active: boolean;
+  totalMembers: number;
+  membersWithRoutes: number;
+  membersMissingRoutes: number;
+}
+
+export function getRungSettings(contractId: string): Promise<RungSettings> {
+  return get<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung-settings`);
+}
+
+export function updateRungSettings(
+  contractId: string,
+  settings: { transparencyRung: 1 | 2 | 3; coopMarginBps: number },
+): Promise<RungSettings> {
+  return post<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung-settings`, settings);
+}
+
+export function consentRung2(
+  contractId: string,
+  signerPublicKey: string,
+  role: "cooperative" | "buyer",
+): Promise<RungSettings> {
+  return post<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung2/consent`, {
+    signerPublicKey,
+    role,
+  });
+}

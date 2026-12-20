@@ -119,7 +119,10 @@ beforeEach(() => {
     "fetch",
     withAvailableActions(
       (...args: Parameters<typeof fetch>) =>
-        String(args[0]).endsWith("/oracle-config")
+        // Answered outside the queue: the Rung 2 section reads it on mount.
+        String(args[0]).endsWith("/rung-settings")
+          ? Promise.resolve(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 }))
+          : String(args[0]).endsWith("/oracle-config")
           ? Promise.resolve(jsonResponse({ config: null }))
           : String(args[0]).endsWith("/mediation")
             ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))

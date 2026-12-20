@@ -174,6 +174,8 @@ describe("AllocationLedgerSection", () => {
     await user.tab();
     expect(screen.getByLabelText("Member 2 share (basis points)")).toHaveFocus();
     await user.tab();
+    expect(screen.getByLabelText("Member 2 payout address (optional)")).toHaveFocus();
+    await user.tab();
     expect(screen.getAllByRole("button", { name: "Remove" })[1]).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Add member" })).toHaveFocus();

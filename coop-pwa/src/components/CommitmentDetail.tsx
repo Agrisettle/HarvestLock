@@ -10,6 +10,8 @@ import { AllocationLedgerSection } from "./AllocationLedgerSection";
 import { FxScenarioSection } from "./FxScenarioSection";
 import { SeasonContextSection } from "./SeasonContextSection";
 import { PayoutBoard } from "./PayoutBoard";
+import { Rung2ConsentSection } from "./Rung2ConsentSection";
+import { SettlementExplainer } from "./SettlementExplainer";
 import { AddressChip } from "./AddressChip";
 import { formatTokenAmount } from "../amount";
 import { useI18n, type Translate, type TranslatePlural } from "../i18n";
@@ -136,6 +138,8 @@ export function CommitmentDetail({
         onDisputeChanged={onDisputeChanged}
       />
       <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} />
+      <Rung2ConsentSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
+      <SettlementExplainer commitment={commitment} contractId={contractId} />
       {isCooperative && <PayoutBoard key={contractId} contractId={contractId} walletAddress={walletAddress} />}
 
       <dl className="party-grid">

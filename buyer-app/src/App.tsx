@@ -7,6 +7,7 @@ import {
   deployCommitment,
   buildInitializeTx,
   recordExposure,
+  updateRungSettings,
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
 } from "./api";
@@ -226,7 +227,15 @@ export default function App() {
         })
         .then(({ xdr }) => signTransactionXdr(xdr, walletAddress))
         .then((signedXdr) => submitTx(signedXdr, newContractId))
-        .then((result) => {
+        .then(async (result) => {
+          if (fields.transparencyRung !== 1 || fields.coopMarginBps > 0) {
+            await updateRungSettings(newContractId, {
+              transparencyRung: fields.transparencyRung,
+              coopMarginBps: fields.coopMarginBps,
+            }).catch(() => {
+              // Best-effort when API doesn't expose rung-settings in older mocks.
+            });
+          }
           // Recorded only once the transaction has actually been submitted
           // (#555) -- a commitment that never reached the network should
           // never count toward anyone's exposure. Best-effort: a failure

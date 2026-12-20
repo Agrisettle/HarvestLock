@@ -8,6 +8,8 @@ import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { PublicRulings } from "./PublicRulings";
 import { FxEstimateSection } from "./FxEstimateSection";
+import { Rung2ConsentSection } from "./Rung2ConsentSection";
+import { SettlementExplainer } from "./SettlementExplainer";
 import { AddressChip } from "./AddressChip";
 import { formatDuration, formatTokenAmount } from "../amount";
 
@@ -134,6 +136,11 @@ export function CommitmentDetail({
         onDisputeChanged={onDisputeChanged}
       />
       <PublicRulings contractId={contractId} />
+      <Rung2ConsentSection
+        commitment={commitment}
+        contractId={contractId}
+        walletAddress={walletAddress}
+      />
 
       <dl className="party-grid" aria-label="Commitment details">
         <div>
@@ -171,6 +178,7 @@ export function CommitmentDetail({
       </dl>
 
       <FxEstimateSection commitment={commitment} contractId={contractId} />
+      <SettlementExplainer commitment={commitment} contractId={contractId} />
 
       <div className="tranches-scroll" role="region" aria-label="Tranche schedule" tabIndex={0}>
         <table className="tranches" aria-label="Tranche schedule">

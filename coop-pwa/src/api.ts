@@ -261,6 +261,7 @@ export function submitTx(
 export interface StagedAllocationMember {
   phoneNumber: string;
   shareBps: number;
+  payoutAddress?: string | null;
   salt: string;
   memberHash: string;
 }
@@ -269,12 +270,14 @@ export interface StagedAllocationMember {
 export interface AllocationMember {
   memberHash: string;
   shareBps: number;
+  payoutAddress?: string | null;
+  hasPayoutRoute?: boolean;
 }
 
 /** Builds unsigned `set_allocation` XDR and stages (but doesn't yet persist) the phone-number mapping. Cooperative-gated on-chain; callable only pre-`lock`. */
 export function buildSetAllocationTx(
   contractId: string,
-  members: { phoneNumber: string; shareBps: number }[],
+  members: { phoneNumber: string; shareBps: number; payoutAddress?: string | null }[],
   sourcePublicKey: string,
 ): Promise<{ xdr: string; members: StagedAllocationMember[] }> {
   return post<{ xdr: string; members: StagedAllocationMember[] }>(
@@ -541,4 +544,32 @@ export function approvePayoutBatch(
     session,
     {},
   );
+}
+export interface RungSettings {
+  contractId: string;
+  transparencyRung: 1 | 2 | 3;
+  coopMarginBps: number;
+  rung2CoopConsented: boolean;
+  rung2BuyerConsented: boolean;
+  rung2CoopSignedAt?: string | null;
+  rung2BuyerSignedAt?: string | null;
+  rung2Active: boolean;
+  totalMembers: number;
+  membersWithRoutes: number;
+  membersMissingRoutes: number;
+}
+
+export function getRungSettings(contractId: string): Promise<RungSettings> {
+  return get<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung-settings`);
+}
+
+export function consentRung2(
+  contractId: string,
+  signerPublicKey: string,
+  role: "cooperative" | "buyer",
+): Promise<RungSettings> {
+  return post<RungSettings>(`/commitments/${encodeURIComponent(contractId)}/rung2/consent`, {
+    signerPublicKey,
+    role,
+  });
 }

@@ -1,0 +1,60 @@
+name: docs-portal
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs-portal/**"
+      - "api/openapi.yaml"
+      - "docs/**"
+      - ".github/workflows/docs-portal.yml"
+  pull_request:
+    paths:
+      - "docs-portal/**"
+      - "api/openapi.yaml"
+      - "docs/**"
+      - ".github/workflows/docs-portal.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Docs portal / typecheck + test + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: HarvestLock
+
+      - uses: actions/checkout@v7
+        continue-on-error: true
+        with:
+          repository: Agrisettle/HarvestLock-Contracts
+          path: HarvestLock-Contracts
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: HarvestLock/docs-portal/package-lock.json
+
+      - name: npm ci
+        working-directory: HarvestLock/docs-portal
+        run: npm ci
+
+      - name: lint
+        working-directory: HarvestLock/docs-portal
+        run: npm run lint
+
+      - name: test
+        working-directory: HarvestLock/docs-portal
+        env:
+          CONTRACTS_REPO_DIR: ${{ github.workspace }}/HarvestLock-Contracts
+        run: npm test
+
+      - name: build
+        working-directory: HarvestLock/docs-portal
+        env:
+          CONTRACTS_REPO_DIR: ${{ github.workspace }}/HarvestLock-Contracts
+        run: npm run build
