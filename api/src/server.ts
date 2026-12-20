@@ -87,6 +87,7 @@ import {
 } from "./stats.js";
 import { mediationRoutes } from "./mediationRoutes.js";
 import { evidenceRoutes } from "./evidenceRoutes.js";
+import { monitoringRoutes } from "./monitoringRoutes.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
@@ -1578,6 +1579,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(evidenceRoutes, {});
   // Arbiter console (issue #580): docs/arbiter-console.md.
   await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
+
+  // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
+  await app.register(monitoringRoutes, {});
 
   app.get<{ Params: { hash: string } }>("/transactions/:hash", async (req) => {
     requireValidTransactionHash(req.params.hash);
