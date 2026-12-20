@@ -1,4 +1,5 @@
 import { pool } from "./pool.js";
+import { computeStanding, RULES_V1, type ComputedStanding, type StandingEventInput, type StandingEventType } from "../reputation/engine.js";
 
 /**
  * Off-chain reputation/strikes tracking — see migration 002_reputation.sql
@@ -14,6 +15,23 @@ export interface PartyStanding {
   barred: boolean;
   barred_reason: string | null;
   barred_at: string | null;
+  score: number | null;
+  rules_version: string | null;
+  on_time_delivery_count: number;
+  disputes_won: number;
+  disputes_lost: number;
+  cancellations: number;
+  recomputed_at: string | null;
+}
+
+export interface StandingEventRow {
+  id: number;
+  address: string;
+  contract_id: string;
+  event_type: StandingEventType;
+  detail: Record<string, unknown>;
+  created_at: string;
+  appeal_granted: boolean;
 }
 
 const FORFEITURE_STRIKES_BEFORE_BAR = 3;
@@ -136,4 +154,106 @@ export async function recordCooperativeForfeiture(address: string, contractId: s
   } finally {
     client.release();
   }
+}
+
+/**
+ * Reputation v2 (#568): records one event of any type into the same
+ * `standing_events` table `recordBuyerDefault`/`recordCooperativeForfeiture`
+ * already write to, with the same (contract_id, event_type) exactly-once
+ * key. `detail` is a free-form bag the engine itself never reads (see
+ * engine.ts's doc comment) — it exists purely so a human or an appeal
+ * reviewer looking at the audit trail has context beyond the bare type.
+ * Does not touch `party_standing` — unlike the two v1-specific functions
+ * above, this one never updates the live score itself; `recomputeStanding`
+ * (driven by the event indexer or `scripts/recompute-reputation.ts`) does
+ * that, deliberately separately, so recording an event and scoring it are
+ * two steps an indexer can retry independently.
+ */
+export async function recordStandingEvent(
+  address: string,
+  contractId: string,
+  eventType: StandingEventType,
+  detail: Record<string, unknown> = {},
+): Promise<StandingEventRow | null> {
+  const { rows } = await pool.query<StandingEventRow>(
+    `INSERT INTO standing_events (address, contract_id, event_type, detail)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (contract_id, event_type) DO NOTHING
+     RETURNING id, address, contract_id, event_type, detail, created_at, FALSE AS appeal_granted`,
+    [address, contractId, eventType, JSON.stringify(detail)],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Every standing event recorded for `address`, each carrying whether an
+ * appeal against it was granted — the one piece of appeal state the
+ * engine (engine.ts) needs to know to exclude an event's score effect
+ * entirely. A denied or still-pending appeal leaves the event's effect in
+ * place; only `granted` does.
+ */
+export async function listStandingEvents(address: string): Promise<StandingEventRow[]> {
+  const { rows } = await pool.query<StandingEventRow>(
+    `SELECT se.id, se.address, se.contract_id, se.event_type, se.detail, se.created_at,
+            EXISTS (
+              SELECT 1 FROM reputation_appeals ra
+              WHERE ra.standing_event_id = se.id AND ra.status = 'granted'
+            ) AS appeal_granted
+       FROM standing_events se
+      WHERE se.address = $1
+      ORDER BY se.created_at, se.id`,
+    [address],
+  );
+  return rows;
+}
+
+function toEngineInput(row: StandingEventRow): StandingEventInput {
+  return {
+    id: row.id,
+    contractId: row.contract_id,
+    eventType: row.event_type,
+    occurredAt: row.created_at,
+    appealGranted: row.appeal_granted,
+  };
+}
+
+/**
+ * Replays every event on record for `address` through the engine and
+ * writes the result into `party_standing`. Deliberately overwrites
+ * `score`/`rules_version`/the v2 counters outright (not an incremental
+ * update) — the whole point of the engine being a pure function over
+ * events is that recomputing is always safe to repeat, including after a
+ * rule change or a granted appeal. The legacy `strike_count`/`barred`
+ * columns are left untouched here: v1's bar-on-write behavior
+ * (recordBuyerDefault/recordCooperativeForfeiture) stays authoritative for
+ * those two columns so existing callers (`requireNotBarred`, the arbiter
+ * console) see no behavior change; `barred`/`strikeCount` as the v2 engine
+ * computes them are exposed separately (see profile.ts) rather than
+ * overwriting the v1 bar flag a caller may be actively enforcing against.
+ */
+export async function recomputeStanding(address: string, rules = RULES_V1): Promise<ComputedStanding> {
+  const events = await listStandingEvents(address);
+  const computed = computeStanding(address, events.map(toEngineInput), rules);
+
+  await pool.query(
+    `INSERT INTO party_standing (address, score, rules_version, on_time_delivery_count, disputes_won, disputes_lost, cancellations, recomputed_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+     ON CONFLICT (address) DO UPDATE SET
+       score = EXCLUDED.score,
+       rules_version = EXCLUDED.rules_version,
+       on_time_delivery_count = EXCLUDED.on_time_delivery_count,
+       disputes_won = EXCLUDED.disputes_won,
+       disputes_lost = EXCLUDED.disputes_lost,
+       cancellations = EXCLUDED.cancellations,
+       recomputed_at = now()`,
+    [address, computed.score, computed.rulesVersion, computed.onTimeDeliveryCount, computed.disputesWon, computed.disputesLost, computed.cancellations],
+  );
+
+  return computed;
+}
+
+/** Every address with at least one standing event — what a full recompute (scripts/recompute-reputation.ts) iterates over. */
+export async function listAddressesWithEvents(): Promise<string[]> {
+  const { rows } = await pool.query<{ address: string }>("SELECT DISTINCT address FROM standing_events ORDER BY address");
+  return rows.map((r) => r.address);
 }

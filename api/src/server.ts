@@ -89,6 +89,8 @@ import { mediationRoutes } from "./mediationRoutes.js";
 import { evidenceRoutes } from "./evidenceRoutes.js";
 import { monitoringRoutes } from "./monitoringRoutes.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
+import { appealsRoutes } from "./appealsRoutes.js";
+import { profileRoutes } from "./profileRoutes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -1579,6 +1581,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(evidenceRoutes, {});
   // Arbiter console (issue #580): docs/arbiter-console.md.
   await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
+  // Appeals process for reputation strikes (issue #570): src/appealsRoutes.ts.
+  await app.register(appealsRoutes);
+  // Public reputation profiles (#569) and their verifiable-credential export (#571): src/profileRoutes.ts.
+  await app.register(profileRoutes);
 
   // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
   await app.register(monitoringRoutes, {});
