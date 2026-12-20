@@ -1,10 +1,6 @@
 import "dotenv/config";
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
-// pdf-parse's package entry runs a debug-mode self-test when required
-// directly; importing the lib file instead (its own documented
-// workaround) avoids that in a test runner.
-// @ts-expect-error -- no types for the lib entry point
-import pdfParse from "pdf-parse/lib/pdf-parse.js";
+import { inflateSync } from "node:zlib";
 import { Keypair } from "@stellar/stellar-sdk";
 import { buildServer } from "../src/server.js";
 import { pool } from "../src/db/pool.js";
@@ -59,6 +55,54 @@ const FAKE_ORACLE: OracleConfig = {
 
 const FAKE_CONTRACT_ID = "CBCEGSHJYB7MKQ7BMWM62LXW4SV2NWNLEYJT6GLGZS3EIV7LO73AZPJI";
 
+/**
+ * Pulls every Tj/TJ-shown string out of a PDF's content streams, enough to
+ * assert the agreement PDF's visible text without a third-party PDF text
+ * extractor: the only general-purpose one available (pdf-parse) bundles a
+ * circa-2017 pdfjs that intermittently rejects pdf-lib's modern output
+ * (InvalidPDFException / "bad XRef entry") on an otherwise well-formed PDF
+ * — since pdf.ts's renderer only ever uses simple drawText calls (no
+ * images, no object streams — see its useObjectStreams:false), a small
+ * extractor written against that known, controlled output is more
+ * reliable here than a general one that doesn't actually understand it.
+ */
+function extractPdfText(pdfBytes: Uint8Array): string {
+  const raw = Buffer.from(pdfBytes).toString("latin1");
+  const streamRe = /<<([^>]*)>>\s*stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  const tjRe = /\(((?:\\.|[^()\\])*)\)\s*Tj/g;
+  const tjArrRe = /\[((?:[^[\]])*)\]\s*TJ/g;
+  const partRe = /\(((?:\\.|[^()\\])*)\)/g;
+  const unescape = (s: string) =>
+    s.replace(/\\([()\\nrtbf])/g, (_, c: string) => ({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" }[c] ?? c));
+
+  let text = "";
+  let m: RegExpExecArray | null;
+  while ((m = streamRe.exec(raw))) {
+    const dict = m[1]!;
+    let body = Buffer.from(m[2]!, "latin1");
+    if (/\/Filter\s*\/FlateDecode/.test(dict)) {
+      try {
+        body = inflateSync(body);
+      } catch {
+        continue;
+      }
+    }
+    const content = body.toString("latin1");
+    let t: RegExpExecArray | null;
+    tjRe.lastIndex = 0;
+    while ((t = tjRe.exec(content))) text += `${unescape(t[1]!)}\n`;
+    let a: RegExpExecArray | null;
+    tjArrRe.lastIndex = 0;
+    while ((a = tjArrRe.exec(content))) {
+      let p: RegExpExecArray | null;
+      partRe.lastIndex = 0;
+      while ((p = partRe.exec(a[1]!))) text += unescape(p[1]!);
+      text += "\n";
+    }
+  }
+  return text;
+}
+
 describe("agreement PDF (#556)", () => {
   describe("terms snapshot: every field appears in the generated PDF", () => {
     it("prints every canonical terms field, with an oracle configured", async () => {
@@ -67,7 +111,7 @@ describe("agreement PDF (#556)", () => {
       const termsHash = hashTerms(terms);
       const pdfBytes = await renderAgreementPdf(terms, termsHash);
 
-      const { text } = await pdfParse(Buffer.from(pdfBytes));
+      const text = extractPdfText(pdfBytes);
 
       for (const { label, value } of agreementLines(terms)) {
         expect(text).toContain(label);
@@ -82,7 +126,7 @@ describe("agreement PDF (#556)", () => {
       const termsHash = hashTerms(terms);
       const pdfBytes = await renderAgreementPdf(terms, termsHash);
 
-      const { text } = await pdfParse(Buffer.from(pdfBytes));
+      const text = extractPdfText(pdfBytes);
 
       for (const { label, value } of agreementLines(terms)) {
         expect(text).toContain(label);
