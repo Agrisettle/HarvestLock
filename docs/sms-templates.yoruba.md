@@ -19,6 +19,7 @@ starting point for testing with a Yoruba-speaking cooperative.
 | `dispute_flagged` | HarvestLock: A ti gbé àríyànjiyàn dìde. Gbogbo ìgbésẹ̀ dúró títí a ó fi yanjú rẹ̀. | 82 | 2 |
 | `dispute_resolved` | HarvestLock: A ti yanjú àríyànjiyàn náà. Iṣẹ́ ti padà bọ̀ sípò. | 63 | 1 |
 | `settlement_complete` | HarvestLock: Ìsanwó ìkẹyìn ti parí. A ti fi owó ránṣẹ́ sí ẹgbẹ́ alájọṣepọ̀ rẹ. | 78 | 2 |
+| `allocation_recorded` | HarvestLock: Ìpín rẹ jẹ́ {sharePercent}% nínú ìfijiṣẹ́ yìí. Pe {ussdCode}, tẹ PIN {pin} láti fẹsẹ̀ rẹ̀ múlẹ̀. | 100 | 2 |
 
 **Chars** is the length in Unicode characters after NFC normalisation (the
 form a gateway receives). Some tone-marked letters, such as `ẹ́` and `ọ̀`,
@@ -31,6 +32,9 @@ messages split into 67-character segments.
 - `{quantity}` — the same meaning as the English baseline: the delivered unit
   count attested by the warehouse operator. Substitute a short value such as
   `1,200`, never a decimal.
+- `{sharePercent}`, `{ussdCode}`, `{pin}` — same meaning as the English
+  baseline (see sms-templates.md). This row is a draft pending
+  native-speaker review, same as the rest of this file.
 
 ### Word choices
 
