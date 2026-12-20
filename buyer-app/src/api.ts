@@ -1,4 +1,5 @@
 import type { AvailableActionsResponse } from "./availableActions";
+import type { BreakClauseConfig } from "./breakClause";
 import { withRetry } from "./retry";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
@@ -426,5 +427,49 @@ export function withdrawMediationOffer(contractId: string, offerId: string, auth
   return post<MediationEntry>(
     `/commitments/${encodeURIComponent(contractId)}/mediation/offers/${encodeURIComponent(offerId)}/withdraw`,
     { authorPublicKey, ...signed },
+  );
+}
+
+/** Fetches break-clause configuration & status for a commitment (#628). Returns null on 404. */
+export async function getBreakClause(
+  contractId: string,
+): Promise<{ breakClause: BreakClauseConfig | null }> {
+  const path = `/commitments/${encodeURIComponent(contractId)}/break-clause`;
+  const res = await withRetry(() => fetch(`${API_URL}${path}`));
+  if (res.status === 404) return { breakClause: null };
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`${path} -> ${res.status}: ${body}`);
+  }
+  return res.json() as Promise<{ breakClause: BreakClauseConfig | null }>;
+}
+
+/** Builds unsigned `exercise_break_clause` XDR (#628). Retry-safe (side-effect-free). */
+export function buildExerciseBreakClauseTx(
+  contractId: string,
+  actorPublicKey: string,
+  reason: string,
+): Promise<{ xdr: string; penaltyAmount: string }> {
+  return post<{ xdr: string; penaltyAmount: string }>(
+    `/commitments/${encodeURIComponent(contractId)}/tx/exercise-break-clause`,
+    { actorPublicKey, sourcePublicKey: actorPublicKey, reason: reason.trim() },
+    { retry: true },
+  );
+}
+
+/** Sends a structured notification to the counterparty after break-clause exit (#628). */
+export function notifyBreakClauseCounterparty(
+  contractId: string,
+  payload: {
+    exercisedBy: string;
+    counterparty: string;
+    penaltyAmount: string;
+    reason: string;
+    txHash: string;
+  },
+): Promise<{ notified: boolean }> {
+  return post<{ notified: boolean }>(
+    `/commitments/${encodeURIComponent(contractId)}/break-clause/notify`,
+    payload,
   );
 }

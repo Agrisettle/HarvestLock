@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef } from "react";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
+import { BreakClauseSection } from "./BreakClauseSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
@@ -55,6 +56,7 @@ export function CommitmentDetail({
   onCancelled,
   onReassigned,
   onDisputeChanged,
+  onBreakExercised,
 }: {
   commitment: CommitmentDetailType;
   contractId: string;
@@ -65,6 +67,7 @@ export function CommitmentDetail({
   onCancelled: () => void;
   onReassigned: () => void;
   onDisputeChanged: () => void;
+  onBreakExercised?: () => void;
 }) {
   const { t, tPlural, intlLocale } = useI18n();
   const actionsState = useAvailableActions(contractId, walletAddress, commitment);
@@ -121,6 +124,7 @@ export function CommitmentDetail({
       </div>
 
       <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} onCancelled={onCancelled} />
+      <BreakClauseSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} onBreakExercised={onBreakExercised} />
       <ReassignBuyerSection
         commitment={commitment}
         contractId={contractId}

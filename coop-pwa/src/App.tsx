@@ -350,6 +350,7 @@ function AppContent() {
               onCancelled={() => loadDetail(selectedId)}
               onReassigned={() => loadDetail(selectedId)}
               onDisputeChanged={() => loadDetail(selectedId)}
+              onBreakExercised={() => loadDetail(selectedId)}
             />
           )}
         </section>

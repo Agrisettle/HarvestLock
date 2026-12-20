@@ -354,5 +354,19 @@
   "crop.rice": "Rice",
   "crop.soybean": "Soybean",
   "crop.cowpea": "Cowpea",
-  "crop.cassava": "Cassava"
+  "crop.cassava": "Cassava",
+
+  "breakClause.ariaLabel": "Break-clause exit",
+  "breakClause.costAriaLabel": "Break-clause exit cost",
+  "breakClause.penaltyLabel": "Break-clause penalty ({rate})",
+  "breakClause.remainingLabel": "Remaining escrow",
+  "breakClause.netLabel": "Net remaining after penalty",
+  "breakClause.openButton": "Exercise break clause",
+  "breakClause.reasonLabel": "Reason for exercising break clause (required)",
+  "breakClause.reasonPlaceholder": "Explain why you are exiting this commitment (min 10 characters)",
+  "breakClause.confirmButton": "Confirm break-clause exit",
+  "breakClause.submitting": "Exercising break clause…",
+  "breakClause.cancelButton": "Cancel",
+  "breakClause.exercisedStatus": "Break clause exercised (penalty: {penalty}).",
+  "breakClause.notifiedStatus": "Break clause exercised and counterparty notified."
 }
