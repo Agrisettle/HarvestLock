@@ -1,3 +1,6 @@
+import type { AvailableActions } from "../availableActions";
+import { actionsOf, useAvailableActions } from "../availableActions";
+import { ActionReasons } from "./ActionReasons";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import { AddressChip } from "./AddressChip";
@@ -43,9 +46,13 @@ type Action = "checkpoint" | "deliver" | null;
  *     been looked up, the lookup form stays on screen.
  */
 
-function nextAction(c: CommitmentDetailType): Action {
-  if (c.status === "Advance1Released") return "checkpoint";
-  if (c.status === "ReadyForDelivery" && c.remainder_funded) return "deliver";
+/**
+ * Which button to offer, from the API's answer (issue #607). No status or
+ * remainder rules live here any more.
+ */
+function nextAction(actions: AvailableActions | null): Action {
+  if (actions?.mark_checkpoint.allowed) return "checkpoint";
+  if (actions?.confirm_delivery.allowed) return "deliver";
   return null;
 }
 
@@ -68,7 +75,9 @@ export function CommitmentDetail({
   actionError: string | null;
   onDisputeChanged: () => void;
 }) {
-  const action = nextAction(commitment);
+  const actionsState = useAvailableActions(contractId, walletAddress, commitment);
+  const actions = actionsOf(actionsState);
+  const action = nextAction(actions);
 
   return (
     <div className="card">
@@ -78,11 +87,13 @@ export function CommitmentDetail({
       </div>
 
       {actionError && <div className="error-banner" role="alert">{actionError}</div>}
+      <ActionReasons state={actionsState} names={["mark_checkpoint", "confirm_delivery", "flag_dispute"]} />
 
       <DisputeSection
         commitment={commitment}
         contractId={contractId}
         walletAddress={walletAddress}
+        actions={actions}
         onDisputeChanged={onDisputeChanged}
       />
 

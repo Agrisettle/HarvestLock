@@ -15,6 +15,7 @@ import {
   clearReadCache,
   getAllocation,
   getCommitment,
+  getAvailableActionsRaw,
   getOracleConfig,
   getOracleRate,
   type Commitment,
@@ -23,6 +24,17 @@ import { assertDeployerBalance, deployContractInstance, initializeArgs } from ".
 import { buildInvokeTransaction, submitSignedTransaction, getTransactionStatus } from "./stellar/tx.js";
 import { upsertCommitment, listCommitments, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./db/commitments.js";
 import { pool } from "./db/pool.js";
+import { resolveAvailableActions } from "./availableActions.js";
+import { buildIcs, deadlineEvents } from "./calendar.js";
+import { createFeed, findActiveFeed, revokeFeed, syncFeedEvents, FeedLimitError } from "./db/calendarFeeds.js";
+import {
+  createDraft,
+  deleteDraft,
+  getDraft,
+  sanitizeDraft,
+  updateDraft,
+  DraftValidationError,
+} from "./db/commitmentDrafts.js";
 import { HttpError, BadRequestError, NotFoundError, ForbiddenError, ConfigurationError, ContractError } from "./errors.js";
 import { applyReputationConsequences, getStanding } from "./reputation.js";
 import {
@@ -109,6 +121,13 @@ import {
  * server fault. Checked with StrKey.isValidContract, not a regex, since
  * that's the network's own validation, not a guess at its format.
  */
+/** Masks bearer tokens in request paths before they reach the logs. */
+export function redactSecretPaths(url: string): string {
+  return url
+    .replace(/(\/calendar\/)[^/?#]+/, "$1[redacted]")
+    .replace(/(\/calendar-feeds\/)[^/?#]+/, "$1[redacted]");
+}
+
 function requireValidContractId(contractId: string): void {
   if (!StrKey.isValidContract(contractId)) {
     throw new BadRequestError(`not a valid contract ID: ${contractId}`);
@@ -479,7 +498,23 @@ async function loadImpactStats(): Promise<ImpactStats> {
 }
 
 export async function buildServer(options: BuildServerOptions = {}) {
-  const app = Fastify({ logger: true });
+  const app = Fastify({
+    logger: {
+      serializers: {
+        // Calendar feed tokens are bearer secrets that travel in the URL;
+        // keep them out of access logs.
+        req(req) {
+          return {
+            method: req.method,
+            url: redactSecretPaths(req.url ?? ""),
+            hostname: req.hostname,
+            remoteAddress: req.ip,
+            remotePort: req.socket?.remotePort,
+          };
+        },
+      },
+    },
+  });
 
   // Keep the exact JSON bytes for webhook signature checks while preserving
   // normal parsed JSON for every other route.
@@ -1595,6 +1630,106 @@ export async function buildServer(options: BuildServerOptions = {}) {
       req.log.warn({ err }, "failed to refresh commitments cache");
     });
     return serializeCommitment(commitment);
+  });
+
+  // ---- Available actions (issue #607, src/availableActions.ts) ----
+  app.get<{ Params: { contractId: string }; Querystring: { party?: string } }>(
+    "/commitments/:contractId/available-actions",
+    async (req) => {
+      requireValidContractId(req.params.contractId);
+      const party = req.query.party ?? "";
+      requireValidPublicKey(party, "party");
+      return resolveAvailableActions(req.params.contractId, party, {
+        getCommitment,
+        getRaw: getAvailableActionsRaw,
+      });
+    },
+  );
+
+  // ---- Per-party calendar feed (issue #608, src/calendar.ts) ----
+  // The feed lists on-chain deadlines only, which are public chain data;
+  // the token keeps the URL unguessable and revocable, it is not a login.
+  app.post<{ Body: { party?: string } }>("/calendar-feeds", async (req, reply) => {
+    const party = req.body?.party ?? "";
+    requireValidPublicKey(party, "party");
+    try {
+      const token = await createFeed(party);
+      const base = (process.env.PUBLIC_API_URL ?? "").replace(/\/$/, "");
+      return reply.code(201).send({ token, url: `${base}/v1/calendar/${token}.ics` });
+    } catch (err) {
+      if (err instanceof FeedLimitError) throw new BadRequestError(err.message);
+      throw err;
+    }
+  });
+
+  app.delete<{ Params: { token: string } }>("/calendar-feeds/:token", async (req, reply) => {
+    if (!(await revokeFeed(req.params.token))) throw new NotFoundError("calendar feed not found");
+    return reply.code(204).send();
+  });
+
+  app.get<{ Params: { token: string } }>("/calendar/:token", async (req, reply) => {
+    const token = req.params.token.replace(/\.ics$/, "");
+    const feed = await findActiveFeed(token);
+    if (!feed) throw new NotFoundError("calendar feed not found");
+    const rows = await pool.query<{ contract_id: string }>(
+      `SELECT contract_id FROM commitments
+        WHERE (buyer_address = $1 OR cooperative_address = $1 OR warehouse_address = $1)
+          AND status NOT IN ('Settled', 'Cancelled', 'Defaulted', 'Forfeited')
+        ORDER BY created_at DESC LIMIT 50`,
+      [feed.party],
+    );
+    const wanted = [];
+    for (const row of rows.rows) {
+      try {
+        const c = await getCommitment(row.contract_id);
+        wanted.push(...deadlineEvents(row.contract_id, c));
+      } catch (err) {
+        req.log.warn({ err, contractId: row.contract_id }, "calendar feed: skipping unreadable commitment");
+      }
+    }
+    const events = await syncFeedEvents(feed.id, wanted);
+    reply
+      .header("Content-Type", "text/calendar; charset=utf-8")
+      .header("Cache-Control", "private, max-age=300")
+      .header("Referrer-Policy", "no-referrer");
+    return reply.send(buildIcs("HarvestLock deadlines", events));
+  });
+
+  // ---- Wizard drafts (issue #605). The draft id is the capability. ----
+  app.post<{ Body: { owner?: string; data?: unknown } }>("/drafts", async (req, reply) => {
+    const owner = req.body?.owner ?? "";
+    requireValidPublicKey(owner, "owner");
+    try {
+      const id = await createDraft(owner, sanitizeDraft(req.body?.data));
+      return reply.code(201).send({ id });
+    } catch (err) {
+      if (err instanceof DraftValidationError) throw new BadRequestError(err.message);
+      throw err;
+    }
+  });
+
+  app.get<{ Params: { id: string } }>("/drafts/:id", async (req) => {
+    requireValidUuid(req.params.id, "id");
+    const draft = await getDraft(req.params.id);
+    if (!draft) throw new NotFoundError("draft not found");
+    return draft;
+  });
+
+  app.put<{ Params: { id: string }; Body: { data?: unknown } }>("/drafts/:id", async (req, reply) => {
+    requireValidUuid(req.params.id, "id");
+    try {
+      if (!(await updateDraft(req.params.id, sanitizeDraft(req.body?.data)))) throw new NotFoundError("draft not found");
+    } catch (err) {
+      if (err instanceof DraftValidationError) throw new BadRequestError(err.message);
+      throw err;
+    }
+    return reply.code(204).send();
+  });
+
+  app.delete<{ Params: { id: string } }>("/drafts/:id", async (req, reply) => {
+    requireValidUuid(req.params.id, "id");
+    if (!(await deleteDraft(req.params.id))) throw new NotFoundError("draft not found");
+    return reply.code(204).send();
   });
 
   // Per-event SMS delivery counts for one commitment (issue #7). Counts
