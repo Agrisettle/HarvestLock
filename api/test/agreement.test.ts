@@ -65,15 +65,14 @@ const FAKE_CONTRACT_ID = "CBCEGSHJYB7MKQ7BMWM62LXW4SV2NWNLEYJT6GLGZS3EIV7LO73AZP
  * images, no object streams — see its useObjectStreams:false), a small
  * extractor written against that known, controlled output is more
  * reliable here than a general one that doesn't actually understand it.
+ *
+ * pdf-lib writes every drawText string as a hex string (`<4869> Tj`), not
+ * a literal one (`(Hi) Tj`), so only the hex form needs handling here.
  */
 function extractPdfText(pdfBytes: Uint8Array): string {
   const raw = Buffer.from(pdfBytes).toString("latin1");
   const streamRe = /<<([^>]*)>>\s*stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  const tjRe = /\(((?:\\.|[^()\\])*)\)\s*Tj/g;
-  const tjArrRe = /\[((?:[^[\]])*)\]\s*TJ/g;
-  const partRe = /\(((?:\\.|[^()\\])*)\)/g;
-  const unescape = (s: string) =>
-    s.replace(/\\([()\\nrtbf])/g, (_, c: string) => ({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" }[c] ?? c));
+  const hexTjRe = /<([0-9A-Fa-f\s]+)>\s*Tj/g;
 
   let text = "";
   let m: RegExpExecArray | null;
@@ -89,15 +88,10 @@ function extractPdfText(pdfBytes: Uint8Array): string {
     }
     const content = body.toString("latin1");
     let t: RegExpExecArray | null;
-    tjRe.lastIndex = 0;
-    while ((t = tjRe.exec(content))) text += `${unescape(t[1]!)}\n`;
-    let a: RegExpExecArray | null;
-    tjArrRe.lastIndex = 0;
-    while ((a = tjArrRe.exec(content))) {
-      let p: RegExpExecArray | null;
-      partRe.lastIndex = 0;
-      while ((p = partRe.exec(a[1]!))) text += unescape(p[1]!);
-      text += "\n";
+    hexTjRe.lastIndex = 0;
+    while ((t = hexTjRe.exec(content))) {
+      const hex = t[1]!.replace(/\s/g, "");
+      text += `${Buffer.from(hex, "hex").toString("latin1")}\n`;
     }
   }
   return text;
