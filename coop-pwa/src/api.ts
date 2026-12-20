@@ -184,6 +184,33 @@ export function buildFlagDisputeTx(contractId: string, flagger: string, sourcePu
   return post<{ xdr: string }>(`/commitments/${encodeURIComponent(contractId)}/tx/flag-dispute`, { flagger, sourcePublicKey }, { retry: true });
 }
 
+export interface VoucherElection {
+  id: string;
+  contract_id: string;
+  tranche: number;
+  voucher_bps: number;
+  category_splits: { category: string; bps: number }[];
+  locked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getVoucherElection(contractId: string, tranche: 1 | 2): Promise<{ election: VoucherElection | null }> {
+  return get(`/commitments/${encodeURIComponent(contractId)}/voucher-election/${tranche}`);
+}
+
+export function setVoucherElection(
+  contractId: string,
+  tranche: 1 | 2,
+  voucherBps: number,
+  categorySplits: { category: string; bps: number }[],
+): Promise<VoucherElection> {
+  return post(`/commitments/${encodeURIComponent(contractId)}/voucher-election/${tranche}`, {
+    voucherBps,
+    categorySplits,
+  });
+}
+
 export interface SubmitResult {
   status: "SUCCESS" | "FAILED";
   hash: string;

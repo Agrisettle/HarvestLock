@@ -11,6 +11,7 @@ import {
 import { connectWallet, signTransactionXdr } from "./wallet";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
+import { SupplierRedemptionSection } from "./components/SupplierRedemptionSection";
 
 export default function App() {
   const [commitments, setCommitments] = useState<CommitmentSummary[]>([]);
@@ -29,6 +30,7 @@ export default function App() {
   const [walletError, setWalletError] = useState<string | null>(null);
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [supplierId, setSupplierId] = useState("");
 
   const refreshList = useCallback(() => {
     setPage(1);
@@ -144,6 +146,21 @@ export default function App() {
             Look up
           </button>
         </form>
+        <form
+          className="lookup"
+          onSubmit={(event) => event.preventDefault()}
+        >
+          <label htmlFor="supplier-id">Supplier ID</label>
+          <input
+            id="supplier-id"
+            value={supplierId}
+            onChange={(event) => setSupplierId(event.target.value)}
+            placeholder="Supplier UUID"
+          />
+        </form>
+        {supplierId && (
+          <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
+        )}
 
         {selectedId && (
           <section>

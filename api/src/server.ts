@@ -6,7 +6,7 @@ import { getBuildInfo } from "./buildInfo.js";
 import { StrKey, Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { getAllocation, getCommitment, getOracleConfig, getOracleRate, type Commitment } from "./stellar/client.js";
 import { assertDeployerBalance, deployContractInstance, initializeArgs } from "./stellar/deploy.js";
-import { buildInvokeTransaction, submitSignedTransaction, getTransactionStatus } from "./stellar/tx.js";
+import { buildInvokeTransaction, buildPaymentTransaction, submitSignedTransaction, getTransactionStatus } from "./stellar/tx.js";
 import { upsertCommitment, listCommitments, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./db/commitments.js";
 import { pool } from "./db/pool.js";
 import { HttpError, BadRequestError, NotFoundError, ForbiddenError, ConfigurationError, ContractError } from "./errors.js";
@@ -33,6 +33,17 @@ import {
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
+import {
+  upsertElection,
+  getElection,
+  createSupplier,
+  issueVouchers,
+  redeemVoucher,
+  listSupplierRedemptions,
+  createSupplierPayment,
+  confirmSupplierPayment,
+  issueReleasedTranche,
+} from "./db/vouchers.js";
 
 /**
  * Every route below takes a contract ID at some point. Before this
@@ -98,6 +109,8 @@ interface SubmitSideEffects {
   completeProposalId?: string;
   allocationContractId?: string;
   allocationMembers?: StagedAllocationMember[];
+  supplierPaymentId?: string;
+  voucherRedemptionIds?: string[];
 }
 
 /**
@@ -112,14 +125,34 @@ interface SubmitSideEffects {
  * most once per submission (the atomic claim in
  * db/pendingSubmissions.ts covers the GET path).
  */
-async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects): Promise<void> {
+async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects, txHash?: string): Promise<void> {
   if (effects.refreshContractId) {
     const refreshContractId = effects.refreshContractId;
     await getCommitment(refreshContractId)
       .then((commitment) =>
-        upsertCommitment(refreshContractId, commitment).then(({ previousStatus }) =>
-          applyReputationConsequences(refreshContractId, previousStatus, commitment),
-        ),
+        upsertCommitment(refreshContractId, commitment).then(({ previousStatus }) => {
+          applyReputationConsequences(refreshContractId, previousStatus, commitment).catch((err: unknown) => {
+            log.warn({ err }, "failed to apply reputation consequences after submit");
+          });
+          const tranche =
+            commitment.status === "Advance1Released" ? 1 :
+            commitment.status === "Advance2Released" ? 2 : null;
+          if (tranche && previousStatus !== commitment.status) {
+            const advanceBps = tranche === 1 ? commitment.advance1_bps : commitment.advance2_bps;
+            const releasedAmount = (commitment.total_amount * BigInt(advanceBps)) / 10000n;
+            const deadline = tranche === 1 ? commitment.advance1_deadline : commitment.advance2_deadline;
+            const expiresAt = deadline > 0n
+              ? new Date(Number(deadline) * 1000).toISOString()
+              : new Date(Date.now() + Number(commitment.claim_window_secs) * 1000).toISOString();
+            return issueReleasedTranche({
+              contractId: refreshContractId,
+              tranche,
+              releasedAmount: releasedAmount.toString(),
+              expiresAt,
+            });
+          }
+          return undefined;
+        }),
       )
       .catch((err: unknown) => {
         log.warn({ err }, "failed to refresh commitments cache after submit");
@@ -141,6 +174,15 @@ async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSid
         log.warn({ err }, "failed to persist allocation member phone numbers");
       },
     );
+  }
+  if (effects.supplierPaymentId && effects.voucherRedemptionIds && txHash) {
+    await confirmSupplierPayment(
+      effects.supplierPaymentId,
+      txHash,
+      effects.voucherRedemptionIds,
+    ).catch((err: unknown) => {
+      log.warn({ err }, "failed to confirm supplier voucher payment");
+    });
   }
 }
 
@@ -460,6 +502,143 @@ export async function buildServer() {
   });
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
+
+  app.post<{
+    Params: { contractId: string; tranche: string };
+    Body: { voucherBps: number; categorySplits: unknown[] };
+  }>("/commitments/:contractId/voucher-election/:tranche", async (req) => {
+    requireValidContractId(req.params.contractId);
+    const tranche = Number(req.params.tranche);
+    if (tranche !== 1 && tranche !== 2) throw new BadRequestError("tranche must be 1 or 2");
+    if (!Number.isInteger(req.body.voucherBps) || req.body.voucherBps < 0 || req.body.voucherBps > 10000) {
+      throw new BadRequestError("voucherBps must be an integer from 0 to 10000");
+    }
+    if (!Array.isArray(req.body.categorySplits)) throw new BadRequestError("categorySplits must be an array");
+    const categories = new Set<string>();
+    const categoryTotal = req.body.categorySplits.reduce<number>((sum, item) => {
+      if (!item || typeof item !== "object") throw new BadRequestError("invalid category split");
+      const category = (item as { category?: unknown }).category;
+      if (typeof category !== "string" || !category.trim()) throw new BadRequestError("category split category is required");
+      if (categories.has(category.trim())) throw new BadRequestError("category splits must use distinct categories");
+      categories.add(category.trim());
+      const bps = (item as { bps?: unknown }).bps;
+      if (!Number.isInteger(bps) || (bps as number) < 0) throw new BadRequestError("category split bps must be non-negative");
+      return sum + (bps as number);
+    }, 0);
+    if (categoryTotal !== 10000) throw new BadRequestError("category split totals must equal 10000 bps");
+    return upsertElection(req.params.contractId, tranche, req.body.voucherBps, req.body.categorySplits);
+  });
+
+  app.get<{ Params: { contractId: string; tranche: string } }>(
+    "/commitments/:contractId/voucher-election/:tranche",
+    async (req) => {
+      requireValidContractId(req.params.contractId);
+      const tranche = Number(req.params.tranche);
+      if (tranche !== 1 && tranche !== 2) throw new BadRequestError("tranche must be 1 or 2");
+      return { election: await getElection(req.params.contractId, tranche) };
+    },
+  );
+
+  app.post<{ Params: { contractId: string; tranche: string }; Body: { allocations: { memberHash?: string; value: string; category: string }[]; releasedAmount: string; expiresAt: string } }>(
+    "/commitments/:contractId/voucher-batches/:tranche/issue",
+    async (req) => {
+      requireValidContractId(req.params.contractId);
+      const tranche = Number(req.params.tranche);
+      if (tranche !== 1 && tranche !== 2) throw new BadRequestError("tranche must be 1 or 2");
+      if (!Array.isArray(req.body.allocations) || typeof req.body.releasedAmount !== "string") {
+        throw new BadRequestError("allocations and releasedAmount are required");
+      }
+      let releasedAmount: bigint;
+      try { releasedAmount = BigInt(req.body.releasedAmount); } catch { throw new BadRequestError("releasedAmount must be an integer"); }
+      if (releasedAmount <= 0n) throw new BadRequestError("releasedAmount must be positive");
+      const expiresAt = Date.parse(req.body.expiresAt);
+      if (!Number.isFinite(expiresAt)) throw new BadRequestError("expiresAt must be a valid ISO timestamp");
+      try {
+        return await issueVouchers({
+          contractId: req.params.contractId,
+          tranche,
+          releasedAmount: releasedAmount.toString(),
+          allocations: req.body.allocations,
+          expiresAt: new Date(expiresAt).toISOString(),
+        });
+      } catch (err) {
+        if (err instanceof Error && /locked|exceeds/.test(err.message)) throw new BadRequestError(err.message);
+        throw err;
+      }
+    },
+  );
+
+  app.post<{ Body: { name: string; category: string; payoutAddress?: string } }>(
+    "/suppliers",
+    async (req) => {
+      if (typeof req.body.name !== "string" || !req.body.name.trim()) throw new BadRequestError("name is required");
+      if (typeof req.body.category !== "string" || !req.body.category.trim()) throw new BadRequestError("category is required");
+      if (req.body.payoutAddress) requireValidPublicKey(req.body.payoutAddress, "payoutAddress");
+      return createSupplier(req.body.name.trim(), req.body.category.trim(), req.body.payoutAddress);
+    },
+  );
+
+  app.post<{ Params: { supplierId: string }; Body: { code: string; goodsDescription: string; deviceId?: string } }>(
+    "/suppliers/:supplierId/redemptions",
+    async (req, reply) => {
+      requireValidUuid(req.params.supplierId, "supplierId");
+      if (typeof req.body.code !== "string" || !req.body.code.trim()) throw new BadRequestError("code is required");
+      if (typeof req.body.goodsDescription !== "string" || !req.body.goodsDescription.trim()) throw new BadRequestError("goodsDescription is required");
+      const result = await redeemVoucher({
+        code: req.body.code,
+        supplierId: req.params.supplierId,
+        goodsDescription: req.body.goodsDescription.trim(),
+        deviceId: req.body.deviceId,
+      });
+      if (result.conflict) {
+        return reply.code(409).send({
+          statusCode: 409,
+          error: "Conflict",
+          message: "voucher has already been redeemed, is expired, or is unknown",
+        });
+      }
+      return result.redemption;
+    },
+  );
+
+  app.get<{ Params: { supplierId: string } }>(
+    "/suppliers/:supplierId/redemptions",
+    async (req) => {
+      requireValidUuid(req.params.supplierId, "supplierId");
+      return listSupplierRedemptions(req.params.supplierId);
+    },
+  );
+
+  app.post<{
+    Params: { supplierId: string };
+    Body: { redemptionIds: string[]; sourcePublicKey: string };
+  }>("/suppliers/:supplierId/payments/build", async (req) => {
+    requireValidUuid(req.params.supplierId, "supplierId");
+    requireValidPublicKey(req.body.sourcePublicKey, "sourcePublicKey");
+    if (!Array.isArray(req.body.redemptionIds) || req.body.redemptionIds.length === 0) {
+      throw new BadRequestError("redemptionIds must be a non-empty array");
+    }
+    for (const id of req.body.redemptionIds) requireValidUuid(id, "redemptionId");
+    const { rows: suppliers } = await pool.query<{ payout_address: string | null }>(
+      "SELECT payout_address FROM voucher_suppliers WHERE id = $1",
+      [req.params.supplierId],
+    );
+    if (!suppliers[0]?.payout_address) throw new BadRequestError("supplier has no payout address");
+    requireValidPublicKey(suppliers[0].payout_address, "payoutAddress");
+    const payment = await createSupplierPayment(req.params.supplierId, req.body.redemptionIds);
+    const amountUnits = BigInt(payment.amount);
+    const whole = amountUnits / 10_000_000n;
+    const fraction = amountUnits % 10_000_000n;
+    const amount = fraction === 0n
+      ? whole.toString()
+      : `${whole}.${fraction.toString().padStart(7, "0").replace(/0+$/, "")}`;
+    const xdr = await buildPaymentTransaction({
+      sourcePublicKey: req.body.sourcePublicKey,
+      destinationPublicKey: suppliers[0].payout_address,
+      amount,
+    });
+    return { paymentId: payment.id, amount: payment.amount, xdr };
+  });
 
   // Deploys a fresh, uninitialized contract instance (deployer-paid — no
   // party auth required for a bare deploy). The caller still has to drive
@@ -1136,6 +1315,8 @@ export async function buildServer() {
       completeProposalId?: string;
       allocationContractId?: string;
       allocationMembers?: StagedAllocationMember[];
+      supplierPaymentId?: string;
+      voucherRedemptionIds?: string[];
     };
   }>("/transactions/submit", async (req, reply) => {
     // Validated before submitting, not after: a bad refreshContractId
@@ -1163,6 +1344,8 @@ export async function buildServer() {
         completeProposalId: req.body.completeProposalId,
         allocationContractId: req.body.allocationContractId,
         allocationMembers: req.body.allocationMembers,
+        supplierPaymentId: req.body.supplierPaymentId,
+        voucherRedemptionIds: req.body.voucherRedemptionIds,
       }).catch((err: unknown) => {
         req.log.error(
           { err },
@@ -1172,7 +1355,7 @@ export async function buildServer() {
       return reply.code(202).send({ status: "PENDING", hash: result.hash });
     }
 
-    await applySubmitSideEffects(req.log, req.body);
+    await applySubmitSideEffects(req.log, req.body, result.hash);
     return result;
   });
 
@@ -1212,7 +1395,9 @@ export async function buildServer() {
         completeProposalId: claimed.complete_proposal_id ?? undefined,
         allocationContractId: claimed.allocation_contract_id ?? undefined,
         allocationMembers: claimed.allocation_members ?? undefined,
-      });
+        supplierPaymentId: claimed.supplier_payment_id ?? undefined,
+        voucherRedemptionIds: claimed.voucher_redemption_ids ?? undefined,
+      }, hash);
     }
     return { status, hash };
   });

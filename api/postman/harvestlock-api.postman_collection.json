@@ -1549,6 +1549,186 @@
           }
         }
       ]
+    },
+    {
+      "name": "Vouchers",
+      "description": "Elections, issuance, supplier redemption, statements and batched payment.",
+      "item": [
+        {
+          "name": "Set voucher election",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/voucher-election/{{tranche}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "voucher-election",
+                "{{tranche}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"voucherBps\": 5000,\n  \"categorySplits\": [{\"category\":\"seed\",\"bps\":5000},{\"category\":\"fertiliser\",\"bps\":5000}]\n}"
+            }
+          }
+        },
+        {
+          "name": "Get voucher election",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/voucher-election/{{tranche}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "voucher-election",
+                "{{tranche}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Issue voucher batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/voucher-batches/{{tranche}}/issue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "voucher-batches",
+                "{{tranche}}",
+                "issue"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"releasedAmount\":\"1000000\",\n  \"expiresAt\":\"2027-01-01T00:00:00Z\",\n  \"allocations\":[{\"value\":\"500000\",\"category\":\"seed\"}]\n}"
+            }
+          }
+        },
+        {
+          "name": "Create supplier",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\":\"Demo supplier\",\n  \"category\":\"seed\",\n  \"payoutAddress\":\"{{cooperative}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Redeem supplier voucher",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers/{{supplierId}}/redemptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers",
+                "{{supplierId}}",
+                "redemptions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\":\"VOUCHER-CODE\",\n  \"goodsDescription\":\"Seed bags\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List supplier redemptions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers/{{supplierId}}/redemptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers",
+                "{{supplierId}}",
+                "redemptions"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Build supplier payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers/{{supplierId}}/payments/build",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers",
+                "{{supplierId}}",
+                "payments",
+                "build"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"redemptionIds\":[\"{{redemptionId}}\"],\n  \"sourcePublicKey\":\"{{cooperative}}\"\n}"
+            }
+          }
+        }
+      ]
     }
   ],
   "variable": [

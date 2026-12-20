@@ -32,6 +32,16 @@
   "offline.retrying": "Retrying…",
   "offline.dismiss": "Dismiss",
 
+  "voucherElection.heading": "Cash/voucher split election",
+  "voucherElection.locked": "Election locked after tranche release",
+  "voucherElection.voucherBps": "Voucher percentage (basis points)",
+  "voucherElection.seedBps": "Seed allocation (basis points)",
+  "voucherElection.fertiliserBps": "Fertiliser allocation (basis points)",
+  "voucherElection.save": "Save election",
+  "voucherElection.saved": "Voucher election saved",
+  "voucherElection.preview": "Vouchers: {vouchers}; Cash: {cash}",
+  "voucherElection.categoryTotalError": "Category totals must equal 10000 bps",
+
   "commitmentList.empty": "No commitments cached yet. Look one up by contract ID above, or check back once one's been created.",
   "commitmentList.downloadCsv": "Download CSV",
   "commitmentList.loadMore": "Load more",

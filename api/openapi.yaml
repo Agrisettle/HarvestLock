@@ -39,6 +39,137 @@ paths:
                 properties:
                   commitSha: { type: string }
                   buildTimestamp: { type: string, format: date-time }
+  /commitments/{contractId}/voucher-election/{tranche}:
+    parameters:
+      - $ref: '#/components/parameters/contractId'
+      - name: tranche
+        in: path
+        required: true
+        schema: { type: integer, enum: [1, 2] }
+    get:
+      operationId: getVoucherElection
+      responses:
+        '200': { description: Voucher election and lock state }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: setVoucherElection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [voucherBps, categorySplits]
+              properties:
+                voucherBps: { type: integer, minimum: 0, maximum: 10000 }
+                categorySplits:
+                  type: array
+                  items:
+                    type: object
+                    required: [category, bps]
+                    properties:
+                      category: { type: string }
+                      bps: { type: integer, minimum: 0, maximum: 10000 }
+      responses:
+        '200': { description: Saved or existing election }
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /commitments/{contractId}/voucher-batches/{tranche}/issue:
+    parameters:
+      - $ref: '#/components/parameters/contractId'
+      - name: tranche
+        in: path
+        required: true
+        schema: { type: integer, enum: [1, 2] }
+    post:
+      operationId: issueVoucherBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allocations, releasedAmount, expiresAt]
+              properties:
+                allocations:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      memberHash: { type: string }
+                      value: { type: string }
+                      category: { type: string }
+                releasedAmount: { type: string }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '200': { description: Voucher batch issued or already issued }
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /suppliers:
+    post:
+      operationId: createSupplier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, category]
+              properties:
+                name: { type: string }
+                category: { type: string }
+                payoutAddress: { type: string }
+      responses:
+        '200': { description: Supplier created }
+        default: { $ref: '#/components/responses/Error' }
+  /suppliers/{supplierId}/redemptions:
+    parameters:
+      - name: supplierId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listSupplierRedemptions
+      responses:
+        '200': { description: Supplier redemption statement }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: redeemVoucher
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, goodsDescription]
+              properties:
+                code: { type: string }
+                goodsDescription: { type: string }
+      responses:
+        '200': { description: Redemption recorded }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /suppliers/{supplierId}/payments/build:
+    post:
+      operationId: buildSupplierPayment
+      parameters:
+        - name: supplierId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [redemptionIds, sourcePublicKey]
+              properties:
+                redemptionIds: { type: array, items: { type: string, format: uuid } }
+                sourcePublicKey: { type: string }
+      responses:
+        '200': { description: Unsigned batched supplier payment XDR }
+        default: { $ref: '#/components/responses/Error' }
   /commitments/deploy:
     post:
       operationId: deployCommitment

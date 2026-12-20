@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
+import { VoucherElectionSection } from "./VoucherElectionSection";
 import { AddressChip } from "./AddressChip";
 import { formatTokenAmount } from "../amount";
 import { useI18n, type Translate, type TranslatePlural } from "../i18n";
@@ -80,6 +81,7 @@ export function CommitmentDetail({
   onDisputeChanged: () => void;
 }) {
   const { t, tPlural, intlLocale } = useI18n();
+  const [showVoucherElections, setShowVoucherElections] = useState(false);
   const deadlineFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat(intlLocale, {
@@ -124,6 +126,25 @@ export function CommitmentDetail({
         onDisputeChanged={onDisputeChanged}
       />
       <AllocationLedgerSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} />
+      {isCooperative && (
+        <button type="button" onClick={() => setShowVoucherElections((current) => !current)}>
+          {showVoucherElections ? "Hide voucher elections" : "Cash/voucher elections"}
+        </button>
+      )}
+      {isCooperative && showVoucherElections && (
+        <div>
+          <VoucherElectionSection
+            contractId={contractId}
+            tranche={1}
+            releasedAmount={(BigInt(commitment.total_amount) * BigInt(commitment.advance1_bps) / 10000n).toString()}
+          />
+          <VoucherElectionSection
+            contractId={contractId}
+            tranche={2}
+            releasedAmount={(BigInt(commitment.total_amount) * BigInt(commitment.advance2_bps) / 10000n).toString()}
+          />
+        </div>
+      )}
 
       <dl className="party-grid">
         <div>

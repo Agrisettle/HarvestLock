@@ -1,4 +1,5 @@
 import { withRetry } from "./retry";
+import { OfflineRedemptionError } from "./offlineRedemptionQueue";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
 
@@ -122,7 +123,13 @@ async function toApiError(path: string, res: Response): Promise<ApiError> {
 // `/transactions/submit` (re-sends a possibly in-flight transaction) and the
 // propose/sign calls (can race themselves) are never retried.
 async function get<T>(path: string): Promise<T> {
-  const res = await withRetry(() => fetch(`${API_URL}${path}`));
+  let res: Response;
+  try {
+    res = await withRetry(() => fetch(`${API_URL}${path}`));
+  } catch (err) {
+    if (err instanceof TypeError) throw new OfflineRedemptionError(err.message, { cause: err });
+    throw err;
+  }
   if (!res.ok) {
     throw await toApiError(path, res);
   }
@@ -136,7 +143,13 @@ async function post<T>(path: string, body: unknown, opts: { retry?: boolean } = 
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  const res = opts.retry ? await withRetry(send) : await send();
+  let res: Response;
+  try {
+    res = opts.retry ? await withRetry(send) : await send();
+  } catch (err) {
+    if (err instanceof TypeError) throw new OfflineRedemptionError(err.message, { cause: err });
+    throw err;
+  }
   if (!res.ok) {
     throw await toApiError(path, res);
   }
@@ -183,14 +196,57 @@ export function buildFlagDisputeTx(contractId: string, flagger: string, sourcePu
   return post<{ xdr: string }>(`/commitments/${encodeURIComponent(contractId)}/tx/flag-dispute`, { flagger, sourcePublicKey }, { retry: true });
 }
 
+export interface Redemption {
+  id: string;
+  voucher_id: string;
+  supplier_id: string;
+  goods_description: string;
+  status: "redeemed" | "paid" | "conflict";
+  redeemed_at: string;
+  tx_hash: string | null;
+  paid_at: string | null;
+  value?: string;
+}
+
+export function redeemVoucher(supplierId: string, code: string, goodsDescription: string, deviceId?: string): Promise<Redemption> {
+  return post(`/suppliers/${encodeURIComponent(supplierId)}/redemptions`, {
+    code,
+    goodsDescription,
+    deviceId,
+  });
+}
+
+export function listSupplierRedemptions(supplierId: string): Promise<Redemption[]> {
+  return get(`/suppliers/${encodeURIComponent(supplierId)}/redemptions`);
+}
+
+export function buildSupplierPayment(supplierId: string, redemptionIds: string[], sourcePublicKey: string): Promise<{ paymentId: string; amount: string; xdr: string }> {
+  return post(`/suppliers/${encodeURIComponent(supplierId)}/payments/build`, {
+    redemptionIds,
+    sourcePublicKey,
+  }, { retry: false });
+}
+
 export interface SubmitResult {
   status: "SUCCESS" | "FAILED";
   hash: string;
 }
 
 /** Submits a signed envelope. `refreshContractId` also refreshes the API's Postgres cache; `completeProposalId` marks a staged resolve-dispute proposal finished. */
-export function submitTx(signedXdr: string, refreshContractId?: string, completeProposalId?: string): Promise<SubmitResult> {
-  return post<SubmitResult>("/transactions/submit", { xdr: signedXdr, refreshContractId, completeProposalId });
+export function submitTx(
+  signedXdr: string,
+  refreshContractId?: string,
+  completeProposalId?: string,
+  supplierPaymentId?: string,
+  voucherRedemptionIds?: string[],
+): Promise<SubmitResult> {
+  return post<SubmitResult>("/transactions/submit", {
+    xdr: signedXdr,
+    refreshContractId,
+    completeProposalId,
+    supplierPaymentId,
+    voucherRedemptionIds,
+  });
 }
 
 /** Mirrors api/src/server.ts's serializeProposal — the staged multi-party propose/sign/finalize flow's public shape. This app only ever proposes/signs `resolve_dispute` (`cancel`/`reassign_buyer` belong to the buyer/cooperative), but the type covers all three since `signMultisigProposal`'s response is method-agnostic regardless of which one created the proposal. */
