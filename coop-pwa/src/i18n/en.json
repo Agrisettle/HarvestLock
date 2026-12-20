@@ -354,5 +354,12 @@
   "crop.rice": "Rice",
   "crop.soybean": "Soybean",
   "crop.cowpea": "Cowpea",
-  "crop.cassava": "Cassava"
+  "crop.cassava": "Cassava",
+  "standing.good": "Good standing",
+  "standing.strikes.one": "{count} strike",
+  "standing.strikes.other": "{count} strikes",
+  "standing.barred": "Barred",
+  "standing.barredLabel": "{address} is barred: {reason}",
+  "standing.barredTitle": "Barred: {reason}",
+  "standing.strikesLabel": "Standing: {strikes}"
 }

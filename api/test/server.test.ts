@@ -1182,6 +1182,143 @@ describe("server (HTTP layer)", () => {
     15_000,
   );
 
+  // ---- POST /commitments/:contractId/members/import (#564) ----
+  describe("POST /commitments/:contractId/members/import", () => {
+    it("rejects a malformed contract ID before touching the network", async () => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/commitments/not-a-real-contract-id/members/import",
+        payload: { csv: "phone,share_bps\n+2348012345678,5000", sourcePublicKey: FAKE_PUBLIC_KEY },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toMatch(/not a valid contract ID/);
+    });
+
+    it("rejects an empty csv body", async () => {
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/commitments/${FAKE_CONTRACT_ID}/members/import`,
+        payload: { csv: "", sourcePublicKey: FAKE_PUBLIC_KEY },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toMatch(/csv must be a non-empty string/);
+    });
+
+    it("rejects a malformed sourcePublicKey", async () => {
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/commitments/${FAKE_CONTRACT_ID}/members/import`,
+        payload: { csv: "phone,share_bps\n+2348012345678,5000", sourcePublicKey: "not-a-key" },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toMatch(/sourcePublicKey is not a valid public key/);
+    });
+
+    it("returns per-row errors and a 400 when every row is invalid", async () => {
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/commitments/${FAKE_CONTRACT_ID}/members/import`,
+        payload: { csv: "phone,share_bps\nbadphone,5000", sourcePublicKey: FAKE_PUBLIC_KEY },
+      });
+      expect(res.statusCode).toBe(400);
+      const body = res.json();
+      expect(body.imported).toBe(0);
+      expect(body.errors).toHaveLength(1);
+      expect(body.errors[0].message).toMatch(/Invalid phone number/);
+    });
+
+    it("imports valid rows, builds set_allocation XDR, and reports per-row errors alongside", async () => {
+      const buildInvoke = vi
+        .spyOn(txModule, "buildInvokeTransaction")
+        .mockResolvedValue("FAKE-UNSIGNED-XDR");
+      try {
+        const csv = [
+          "phone,share_bps",
+          "+2348012345678,6000",
+          "badphone,1000",
+          "+2348098765432,4000",
+        ].join("\n");
+        const res = await app.inject({
+          method: "POST",
+          url: `/v1/commitments/${FAKE_CONTRACT_ID}/members/import`,
+          payload: { csv, sourcePublicKey: FAKE_PUBLIC_KEY },
+        });
+        expect(res.statusCode).toBe(200);
+        const body = res.json();
+        expect(body.imported).toBe(2);
+        expect(body.errors).toHaveLength(1);
+        expect(body.errors[0].message).toMatch(/Invalid phone number/);
+        expect(body.xdr).toBe("FAKE-UNSIGNED-XDR");
+        expect(body.members).toHaveLength(2);
+        expect(buildInvoke).toHaveBeenCalledTimes(1);
+      } finally {
+        buildInvoke.mockRestore();
+      }
+    });
+
+    it("rejects valid rows whose shareBps sum exceeds 10000", async () => {
+      const buildInvoke = vi
+        .spyOn(txModule, "buildInvokeTransaction")
+        .mockResolvedValue("FAKE-UNSIGNED-XDR");
+      try {
+        const csv = ["phone,share_bps", "+2348012345678,6000", "+2348098765432,5000"].join("\n");
+        const res = await app.inject({
+          method: "POST",
+          url: `/v1/commitments/${FAKE_CONTRACT_ID}/members/import`,
+          payload: { csv, sourcePublicKey: FAKE_PUBLIC_KEY },
+        });
+        expect(res.statusCode).toBe(400);
+        expect(res.json().message).toMatch(/shareBps sum to 11000/);
+        expect(buildInvoke).not.toHaveBeenCalled();
+      } finally {
+        buildInvoke.mockRestore();
+      }
+    });
+  });
+
+  // ---- GET /cooperatives/:cooperativeAddress/statements (#566) ----
+  describe("GET /cooperatives/:cooperativeAddress/statements", () => {
+    it("rejects a malformed cooperative address before touching the database", async () => {
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/cooperatives/not-a-real-address/statements?seasonStart=2026-01-01&seasonEnd=2026-06-30`,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toMatch(/cooperativeAddress is not a valid public key/);
+    });
+
+    it("requires seasonStart and seasonEnd query parameters", async () => {
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/cooperatives/${FAKE_PUBLIC_KEY}/statements`,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toMatch(/seasonStart and seasonEnd/);
+    });
+
+    it("returns a statement with zeroed totals for a cooperative with no commitments in range", async () => {
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/cooperatives/${FAKE_PUBLIC_KEY}/statements?seasonStart=2020-01-01&seasonEnd=2020-01-02`,
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.cooperativeAddress).toBe(FAKE_PUBLIC_KEY);
+      expect(body.totalCommitted).toBe("0");
+      expect(body.commitments).toEqual([]);
+    });
+
+    it("returns a plain-text statement when format=text is requested", async () => {
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/cooperatives/${FAKE_PUBLIC_KEY}/statements?seasonStart=2020-01-01&seasonEnd=2020-01-02&format=text`,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toMatch(/text\/plain/);
+      expect(res.body).toContain("Season Statement");
+    });
+  });
+
   it.each([
     { label: "unknown tx method", method: "POST", url: `/v1/commitments/${FAKE_CONTRACT_ID}/tx/not_a_real_method`, payload: { sourcePublicKey: FAKE_PUBLIC_KEY } },
     { label: "confirm-delivery quantity", method: "POST", url: `/v1/commitments/${FAKE_CONTRACT_ID}/tx/confirm-delivery`, payload: { deliveredQuantity: -1, gradeIndex: 0, sourcePublicKey: FAKE_PUBLIC_KEY } },

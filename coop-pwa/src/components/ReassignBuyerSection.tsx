@@ -4,6 +4,14 @@ import { getReassignBuyerProposal, proposeReassignBuyer, refreshReadyProposalXdr
 import { useI18n } from "../i18n";
 import type { AvailableActions } from "../availableActions";
 import { signAuthEntry, signTransactionXdr } from "../wallet";
+import { StandingBadge } from "./StandingBadge";
+
+// A Stellar G... public key is exactly 56 base32 characters -- cheap
+// enough to check client-side before firing off a standing lookup on
+// every keystroke of a still-incomplete address (issue #572).
+function looksLikeStellarAddress(value: string): boolean {
+  return /^G[A-Z2-7]{55}$/.test(value.trim());
+}
 
 /**
  * The staged multi-party `reassign_buyer` UX (api/HANDOFF.md) — same
@@ -133,6 +141,7 @@ export function ReassignBuyerSection({
             placeholder={t("reassign.placeholder")}
             spellCheck={false}
           />
+          {looksLikeStellarAddress(newBuyerInput) && <StandingBadge address={newBuyerInput.trim()} />}
           <button className="action-button secondary" type="submit" disabled={busy || !newBuyerInput.trim()}>
             {busy ? t("reassign.proposing") : t("reassign.propose")}
           </button>
