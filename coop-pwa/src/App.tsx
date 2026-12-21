@@ -25,6 +25,9 @@ import {
   readIconFirstLayout,
   writeIconFirstLayout,
 } from "./voiceGuide";
+import { getActiveProfile, installProfileAutoLock } from "./sharedProfiles";
+import { ProfileSwitcher } from "./components/ProfileSwitcher";
+import { RecoverySection } from "./components/RecoverySection";
 
 export default function App() {
   return (
@@ -36,6 +39,7 @@ export default function App() {
 
 function AppContent() {
   const { t } = useI18n();
+  useEffect(() => installProfileAutoLock(), []);
   const [voiceEnabled, setVoiceEnabled] = useState(readVoiceModeEnabled);
   const [iconFirst, setIconFirst] = useState(readIconFirstLayout);
   function toggleVoiceEnabled(enabled: boolean) {
@@ -200,7 +204,7 @@ function AppContent() {
         assertSubmitted(result);
       } catch (err) {
         if (!submitted && isOfflineError(err)) {
-          await enqueueClaim(contractId, tranche);
+          await enqueueClaim(contractId, tranche, getActiveProfile()?.id);
           refreshQueue();
         } else {
           setClaimError(err instanceof Error ? err.message : String(err));
@@ -332,6 +336,8 @@ function AppContent() {
           onRetry={retryQueuedClaim}
           onDismiss={dismissQueuedClaim}
         />
+        <ProfileSwitcher />
+        <RecoverySection profileId={getActiveProfile()?.id} />
 
         <form
           className="lookup"

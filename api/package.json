@@ -15,6 +15,7 @@
     "migrate:prod": "node dist/db/migrate.js",
     "load-test": "tsx scripts/load-test.ts",
     "key-recovery-exercise": "tsx scripts/key-recovery-exercise.ts",
+    "recovery-drill": "tsx scripts/recovery-drill.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json"
   },

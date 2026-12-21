@@ -181,6 +181,54 @@ export function listCommitments(
   return get<CommitmentSummary[]>(`/commitments?${query}`);
 }
 
+export interface RecoveryGuardian {
+  guardianAddress: string;
+  phoneNumber: string | null;
+}
+
+export interface RecoveryRequest {
+  id: string;
+  cooperativeAddress: string;
+  currentLeadAddress: string;
+  replacementLeadAddress: string | null;
+  requestedByProfile: string | null;
+  quorum: number;
+  timelockUntil: string;
+  status: "pending" | "vetoed" | "ready" | "completed" | "expired";
+  approvalCount: number;
+  vetoCount: number;
+  guardians: RecoveryGuardian[];
+  approvals: Array<{ guardianAddress: string; action: "approve" | "veto"; createdAt: string }>;
+}
+
+export interface StartRecoveryInput {
+  cooperativeAddress: string;
+  currentLeadAddress: string;
+  replacementLeadAddress?: string;
+  requestedByProfile?: string;
+  requesterPhone?: string;
+  guardians: RecoveryGuardian[];
+  quorum: number;
+  timelockSeconds?: number;
+  finalXdr?: string;
+}
+
+export function startRecovery(input: StartRecoveryInput): Promise<RecoveryRequest> {
+  return post<RecoveryRequest>("/recovery-requests", input);
+}
+
+export function getRecoveryStatus(id: string): Promise<RecoveryRequest> {
+  return get<RecoveryRequest>(`/recovery-requests/${encodeURIComponent(id)}`);
+}
+
+export function approveRecovery(id: string, guardianAddress: string, profileId?: string): Promise<RecoveryRequest> {
+  return post<RecoveryRequest>(`/recovery-requests/${encodeURIComponent(id)}/approve`, { guardianAddress, profileId });
+}
+
+export function vetoRecovery(id: string, guardianAddress: string, profileId?: string, reason?: string): Promise<RecoveryRequest> {
+  return post<RecoveryRequest>(`/recovery-requests/${encodeURIComponent(id)}/veto`, { guardianAddress, profileId, reason });
+}
+
 /** Builds unsigned XDR for a no-argument lifecycle method (e.g. `claim_advance_1`). The caller's wallet signs it next. */
 export function buildTx(contractId: string, method: string, sourcePublicKey: string): Promise<{ xdr: string }> {
   return post<{ xdr: string }>(`/commitments/${encodeURIComponent(contractId)}/tx/${method}`, { sourcePublicKey }, { retry: true });

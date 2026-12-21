@@ -110,6 +110,16 @@ import { profileRoutes } from "./profileRoutes.js";
 import { agreementRoutes, type AgreementRouteOptions } from "./agreement/routes.js";
 import { jobRoutes } from "./jobs/routes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
+import { recoveryRoutes, processRecoveryTimeLocks } from "./recoveryRoutes.js";
+import { currentTraceIds } from "./telemetry.js";
+import {
+  getRungSettings,
+  upsertRungSettings,
+  recordRung2Consent,
+  type TransparencyRung,
+} from "./db/transparencyRungs.js";
+import { parseCsvImport } from "./csvImport.js";
+import { generateSeasonStatement, formatStatementText } from "./statements.js";
 import {
   createProposal,
   findActiveProposal,
@@ -231,7 +241,12 @@ interface SubmitSideEffects {
  * most once per submission (the atomic claim in
  * db/pendingSubmissions.ts covers the GET path).
  */
-async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects, txHash?: string): Promise<void> {
+async function applySubmitSideEffects(
+  log: FastifyBaseLogger,
+  effects: SubmitSideEffects,
+  notifications: NotificationConfig,
+  txHash?: string,
+): Promise<void> {
   if (effects.refreshContractId) {
     const refreshContractId = effects.refreshContractId;
     // A read from moments before the submit can still be in the 5 s read
@@ -1857,7 +1872,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       return reply.code(202).send({ status: "PENDING", hash: result.hash });
     }
 
-    await applySubmitSideEffects(req.log, req.body, result.hash);
+    await applySubmitSideEffects(req.log, req.body, notifications, result.hash);
     return result;
   });
 
@@ -1871,6 +1886,23 @@ export async function buildServer(options: BuildServerOptions = {}) {
    */
   // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
   await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+  // Guardian recovery coordination and time-lock keeper (#514): src/recoveryRoutes.ts.
+  await app.register(recoveryRoutes, {
+    smsProvider: notifications.provider,
+    submitFinalXdr: async (signedXdr: string) => {
+      const result = await submitSignedTransaction(signedXdr);
+      return { hash: result.hash };
+    },
+  });
+  app.post("/admin/recovery/process", async () => ({
+    completed: await processRecoveryTimeLocks({
+      smsProvider: notifications.provider,
+      submitFinalXdr: async (signedXdr: string) => {
+        const result = await submitSignedTransaction(signedXdr);
+        return { hash: result.hash };
+      },
+    }),
+  }));
 
   // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
   const objectStore = options.objectStore ?? createObjectStore();
@@ -1922,7 +1954,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
         allocationMembers: claimed.allocation_members ?? undefined,
         supplierPaymentId: claimed.supplier_payment_id ?? undefined,
         voucherRedemptionIds: claimed.voucher_redemption_ids ?? undefined,
-      }, hash);
+      }, notifications, hash);
     }
     return { status, hash };
   });
@@ -1933,7 +1965,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId", async (req) => {
     requireValidContractId(req.params.contractId);
     const commitment = await getCommitment(req.params.contractId);
-    await observeCommitment(req.log, req.params.contractId, commitment, notifications).catch((err: unknown) => {
+    await notifyCommitmentObserved(req.params.contractId, null, commitment, notifications, req.log).catch((err: unknown) => {
       req.log.warn({ err }, "failed to refresh commitments cache");
     });
     return serializeCommitment(commitment);

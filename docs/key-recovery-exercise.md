@@ -44,6 +44,16 @@ a cooperative that's lost a key) end to end, on real testnet, today.
 cd api && npx tsx scripts/key-recovery-exercise.ts
 ```
 
+The repeatable CI entry point is:
+
+```bash
+cd api && npm run recovery-drill
+```
+
+Quarterly evidence and facilitation steps live in
+[`docs/runbooks/recovery-drill.md`](./runbooks/recovery-drill.md), with the
+[`recovery drill report template`](./recovery-drill-report-template.md).
+
 Every step is a real transaction against real testnet, no mocks, same
 discipline as `api/test/stellar.test.ts`. It touches only fresh,
 throwaway accounts generated at run time — nothing in this repo's own
