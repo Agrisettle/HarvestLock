@@ -374,3 +374,53 @@ export function refreshReadyProposalXdr(contractId: string, proposalId: string):
     {},
   );
 }
+
+
+/** Mirrors api/src/lotCertificates.ts's LotCertificateRecord (#538). */
+export interface LotCertificateRecord {
+  certificateId: string;
+  lotId: string;
+  crop: string;
+  gradeIndex: number;
+  weightKg: number;
+  moisturePct: number | null;
+  inspector: string;
+  issuedAt: string;
+  dataHash: string;
+  pdfSha256: string;
+}
+
+export interface CertificateVerification {
+  valid: boolean;
+  certificateId: string | null;
+  hashMatches: boolean;
+  pdfIntegrityMatches: boolean | null;
+  hash: string | null;
+  reason?: string;
+  record?: LotCertificateRecord;
+}
+
+/** Generates (or returns the existing) quality certificate for an intake lot. */
+export function createLotCertificate(lotId: string, inspector: string): Promise<LotCertificateRecord> {
+  return post<LotCertificateRecord>(`/lots/${encodeURIComponent(lotId)}/certificate`, { inspector });
+}
+
+export function getLotCertificate(lotId: string): Promise<LotCertificateRecord> {
+  return get<LotCertificateRecord>(`/lots/${encodeURIComponent(lotId)}/certificate`);
+}
+
+/** Fetches the issued PDF bytes; `pdfSha256` is checked by the public verify endpoint. */
+export async function downloadLotCertificatePdf(lotId: string): Promise<Blob> {
+  const res = await fetch(`${API_URL}/lots/${encodeURIComponent(lotId)}/certificate.pdf`);
+  if (!res.ok) throw await toApiError(`/lots/${encodeURIComponent(lotId)}/certificate.pdf`, res);
+  return res.blob();
+}
+
+/** Public verification: paste/scan a certificate id, or submit PDF bytes as base64. */
+export function verifyQualityCertificate(input: {
+  certificateId?: string;
+  fileBase64?: string;
+  hash?: string;
+}): Promise<CertificateVerification> {
+  return post<CertificateVerification>("/lots/certificates/verify", input);
+}

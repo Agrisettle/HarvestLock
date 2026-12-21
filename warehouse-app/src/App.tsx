@@ -15,6 +15,34 @@ import { connectWallet, signTransactionXdr } from "./wallet";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
 import { SupplierRedemptionSection } from "./components/SupplierRedemptionSection";
+import { IntakePanel } from "./components/IntakePanel";
+import { ScannerPage } from "./components/ScannerPage";
+import { LotTicketPanel } from "./components/LotTicketPanel";
+import { CertificateVerifyPage } from "./components/CertificateVerifyPage";
+
+type View = "commitments" | "intake" | "scan" | "lot" | "verify";
+
+interface RouteState {
+  view: View;
+  lotId: string | null;
+  certificateId?: string | null;
+}
+
+function viewFromHash(hash: string): RouteState {
+  const path = hash.replace(/^#\/?/, "");
+  if (path.startsWith("lot/")) {
+    return { view: "lot", lotId: decodeURIComponent(path.slice(4).split("?")[0] ?? "") };
+  }
+  if (path === "intake" || path.startsWith("intake?")) return { view: "intake", lotId: null };
+  if (path === "scan" || path.startsWith("scan?")) return { view: "scan", lotId: null };
+  if (path === "verify" || path.startsWith("verify/") || path.startsWith("verify?")) {
+    const certificateId = path.startsWith("verify/")
+      ? decodeURIComponent(path.slice(7).split("?")[0] ?? "")
+      : null;
+    return { view: "verify", lotId: null, certificateId };
+  }
+  return { view: "commitments", lotId: null };
+}
 
 export default function App() {
   const [route, setRoute] = useState(() => viewFromHash(typeof window !== "undefined" ? window.location.hash : ""));
@@ -191,50 +219,15 @@ export default function App() {
         <button type="button" onClick={() => navigate("scan")} aria-current={route.view === "scan" ? "page" : undefined}>
           Scan ticket
         </button>
+        <button type="button" onClick={() => navigate("verify")} aria-current={route.view === "verify" ? "page" : undefined}>
+          Verify certificate
+        </button>
       </nav>
 
       <main id="main-content" tabIndex={-1}>
         {route.view === "intake" && <IntakePanel />}
-        {walletError && <div className="error-banner">{walletError}</div>}
-
-        <form
-          className="lookup"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (lookupInput.trim()) loadDetail(lookupInput.trim());
-          }}
-        >
-          <label htmlFor="contract-lookup" className="sr-only">
-            Contract ID
-          </label>
-          <input
-            id="contract-lookup"
-            value={lookupInput}
-            onChange={(e) => setLookupInput(e.target.value)}
-            placeholder="Contract ID (C...)"
-            spellCheck={false}
-          />
-          <button type="submit" disabled={!lookupInput.trim()}>
-            Look up
-          </button>
-        </form>
-        <form
-          className="lookup"
-          onSubmit={(event) => event.preventDefault()}
-        >
-          <label htmlFor="supplier-id">Supplier ID</label>
-          <input
-            id="supplier-id"
-            value={supplierId}
-            onChange={(event) => setSupplierId(event.target.value)}
-            placeholder="Supplier UUID"
-          />
-        </form>
-        {supplierId && (
-          <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
-        )}
-
-        {selectedId && (
+        {route.view === "scan" && <ScannerPage onOpenLot={openLot} />}
+        {route.view === "lot" && (
           <section>
             {scannedLotLoading && <div className="loading-state" role="status" aria-live="polite">Reading lot…</div>}
             {scannedLotError && <div className="error-banner" role="alert">{scannedLotError}</div>}
@@ -243,10 +236,26 @@ export default function App() {
             )}
           </section>
         )}
+        {route.view === "verify" && (
+          <CertificateVerifyPage initialCertificateId={route.certificateId ?? ""} />
+        )}
 
         {route.view === "commitments" && (
           <>
             {walletError && <div className="error-banner" role="alert">{walletError}</div>}
+
+            <form className="lookup" onSubmit={(event) => event.preventDefault()}>
+              <label htmlFor="supplier-id">Supplier ID</label>
+              <input
+                id="supplier-id"
+                value={supplierId}
+                onChange={(event) => setSupplierId(event.target.value)}
+                placeholder="Supplier UUID"
+              />
+            </form>
+            {supplierId && (
+              <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
+            )}
 
             <form
               className="lookup"

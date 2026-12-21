@@ -156,6 +156,28 @@ export function checkExposure(input: {
   return post<{ breaches: ExposureBreach[]; blocked: boolean }>("/exposure-limits/check", input);
 }
 
+/** Mirrors api/src/db/capacity.ts's CooperativeCapacityStatus (#537). */
+export interface CooperativeCapacityStatus {
+  cooperativeAddress: string;
+  capacityQuantity: string | null;
+  committedQuantity: string;
+  pendingQuantity: string;
+  projectedQuantity: string;
+  activeCommitments: number;
+  utilizationBps: number | null;
+  nearCapacity: boolean;
+  exceedsCapacity: boolean;
+}
+
+/** Checks how close a cooperative is to its declared capacity before the buyer signs (#537). */
+export function getCooperativeCapacity(
+  address: string,
+  pendingQuantity?: string,
+): Promise<CooperativeCapacityStatus> {
+  const qs = pendingQuantity ? `?pendingQuantity=${encodeURIComponent(pendingQuantity)}` : "";
+  return get<CooperativeCapacityStatus>(`/cooperatives/${encodeURIComponent(address)}/capacity${qs}`);
+}
+
 /** Records a commitment's amount toward future exposure checks, once its initialize transaction has actually been submitted. */
 export function recordExposure(input: {
   cooperativeAddress: string;

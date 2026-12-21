@@ -12,6 +12,8 @@
     "payouts:prod": "node dist/payouts/job.js",
     "worker": "tsx src/worker.ts",
     "worker:prod": "node dist/worker.js",
+    "indexer": "tsx src/indexer.ts",
+    "indexer:prod": "node dist/indexer.js",
     "migrate:prod": "node dist/db/migrate.js",
     "load-test": "tsx scripts/load-test.ts",
     "key-recovery-exercise": "tsx scripts/key-recovery-exercise.ts",

@@ -17,6 +17,7 @@ export interface CommitmentRow {
   advance1_bps: number;
   advance2_bps: number;
   claim_window_secs: string;
+  contracted_quantity: number;
   status: string;
   created_at: string;
   updated_at: string;
@@ -57,7 +58,11 @@ export async function upsertCommitment(contractId: string, c: Commitment): Promi
     // is immutable for an existing commitment, so an identical status means
     // the cached row is already current. This keeps `updated_at` stable
     // and avoids a pointless write on the hot read path.
-    if (existingRow && previousStatus === c.status) {
+    if (
+      existingRow &&
+      previousStatus === c.status &&
+      BigInt(existingRow.contracted_quantity ?? 0) === BigInt(c.contracted_quantity ?? 0)
+    ) {
       await client.query("COMMIT");
       return { row: existingRow, previousStatus };
     }
@@ -65,10 +70,11 @@ export async function upsertCommitment(contractId: string, c: Commitment): Promi
     const { rows } = await client.query<CommitmentRow>(
       `INSERT INTO commitments
          (contract_id, buyer_address, cooperative_address, warehouse_address, token_address,
-          total_amount, advance1_bps, advance2_bps, claim_window_secs, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          total_amount, advance1_bps, advance2_bps, claim_window_secs, contracted_quantity, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (contract_id) DO UPDATE SET
          status = EXCLUDED.status,
+         contracted_quantity = EXCLUDED.contracted_quantity,
          updated_at = now()
        RETURNING *`,
       [
@@ -81,6 +87,7 @@ export async function upsertCommitment(contractId: string, c: Commitment): Promi
         c.advance1_bps,
         c.advance2_bps,
         c.claim_window_secs.toString(),
+        c.contracted_quantity ?? 0,
         c.status,
       ],
     );

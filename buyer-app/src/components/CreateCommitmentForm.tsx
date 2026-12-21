@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { durationToSecs, parseTokenAmount, percentToBps, type DurationUnit } from "../amount";
-import { checkExposure } from "../api";
+import { checkExposure, getCooperativeCapacity, type CooperativeCapacityStatus } from "../api";
 import { StandingBadge } from "./StandingBadge";
 
 // A Stellar G... public key is exactly 56 base32 characters -- cheap
@@ -250,12 +250,15 @@ export function CreateCommitmentForm({
   submitting,
   submitError,
   checkExposureFn = checkExposure,
+  getCooperativeCapacityFn = getCooperativeCapacity,
 }: {
   onSubmit: (fields: CreateCommitmentFields) => void;
   submitting: boolean;
   submitError: string | null;
   /** Test hook: inject a fake exposure check instead of calling the real API. */
   checkExposureFn?: typeof checkExposure;
+  /** Test hook: inject a fake cooperative capacity lookup instead of calling the real API. */
+  getCooperativeCapacityFn?: typeof getCooperativeCapacity;
 }) {
   const [fields, setFields] = useState<CreateCommitmentFields>(emptyFields);
   const [inputs, setInputs] = useState<FriendlyInputs>(emptyInputs);
@@ -266,6 +269,32 @@ export function CreateCommitmentForm({
   // straight to validationError and stop submission outright.
   const [exposureWarnings, setExposureWarnings] = useState<string[]>([]);
   const [warningAcknowledged, setWarningAcknowledged] = useState(false);
+  // #537: warn buyers when the cooperative is near its declared capacity
+  // (or already over it). The API enforces the hard cap on initialize too.
+  const [capacityStatus, setCapacityStatus] = useState<CooperativeCapacityStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const address = fields.cooperative.trim();
+    const quantity = Number(fields.contractedQuantity);
+    if (!looksLikeStellarAddress(address) || !Number.isInteger(quantity) || quantity <= 0) {
+      setCapacityStatus(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const status = await getCooperativeCapacityFn(address, String(quantity));
+        if (!cancelled) setCapacityStatus(status);
+      } catch {
+        // The capacity lookup is advisory; initialize still enforces the cap.
+        if (!cancelled) setCapacityStatus(null);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [fields.cooperative, fields.contractedQuantity, getCooperativeCapacityFn]);
 
   function update<K extends keyof CreateCommitmentFields>(key: K, value: CreateCommitmentFields[K]) {
     setFields((prev) => ({ ...prev, [key]: value }));
@@ -338,6 +367,20 @@ export function CreateCommitmentForm({
       <h2 id="create-commitment-heading">Create a new commitment</h2>
 
       {(validationError ?? submitError) && <div className="error-banner" role="alert">{validationError ?? submitError}</div>}
+
+      {capacityStatus && capacityStatus.capacityQuantity !== null && (capacityStatus.nearCapacity || capacityStatus.exceedsCapacity) && (
+        <div className="error-banner" role="alert" id="capacity-warning-banner">
+          <p>
+            {capacityStatus.exceedsCapacity
+              ? `Cooperative ${capacityStatus.cooperativeAddress} would exceed its declared capacity: `
+              : `Cooperative ${capacityStatus.cooperativeAddress} is near its declared capacity: `}
+            this commitment would bring it to {capacityStatus.projectedQuantity} of{" "}
+            {capacityStatus.capacityQuantity} units
+            {capacityStatus.utilizationBps !== null ? ` (${(capacityStatus.utilizationBps / 100).toFixed(1)}%)` : ""}.
+            Pledging the same produce to two commitments is blocked by the API.
+          </p>
+        </div>
+      )}
 
       {exposureWarnings.length > 0 && (
         <div className="error-banner" role="alert" id="exposure-warning-banner">
