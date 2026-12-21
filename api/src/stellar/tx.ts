@@ -5,6 +5,7 @@ import {
   Operation,
   TransactionBuilder,
   BASE_FEE,
+  FeeBumpTransaction,
   rpc,
   scValToNative,
   xdr,

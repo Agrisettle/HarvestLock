@@ -109,6 +109,16 @@ import { appealsRoutes } from "./appealsRoutes.js";
 import { profileRoutes } from "./profileRoutes.js";
 import { agreementRoutes, type AgreementRouteOptions } from "./agreement/routes.js";
 import { jobRoutes } from "./jobs/routes.js";
+import { currentTraceIds } from "./telemetry.js";
+import { getRungSettings, upsertRungSettings, recordRung2Consent, type TransparencyRung } from "./db/transparencyRungs.js";
+import { parseCsvImport } from "./csvImport.js";
+import { generateSeasonStatement, formatStatementText } from "./statements.js";
+import { recordObservedEvent, closeEventNotifier } from "./events/store.js";
+import { drainEventHooks, registerEventHooks } from "./events/hooks.js";
+import { registerStreamRoutes } from "./events/stream.js";
+import { registerWebhookRoutes } from "./webhooks/routes.js";
+import { registerDeadlineContactRoutes } from "./deadlineRoutes.js";
+
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import {
   createProposal,
@@ -231,7 +241,33 @@ interface SubmitSideEffects {
  * most once per submission (the atomic claim in
  * db/pendingSubmissions.ts covers the GET path).
  */
-async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects, txHash?: string): Promise<void> {
+/**
+ * The observation point for a live chain read (restored after a merge
+ * dropped it): refresh the commitments cache, record the witnessed
+ * status transition in the event log (#541-#544 — recording publishes
+ * to SSE subscribers, fans out webhooks and recalculates the deadline
+ * schedule via src/events/hooks.ts), apply reputation consequences,
+ * and queue SMS notifications. Every step is best-effort past the
+ * cache write itself: the read has already succeeded.
+ */
+async function observeCommitment(
+  log: FastifyBaseLogger,
+  contractId: string,
+  commitment: Commitment,
+  notifications: NotificationConfig,
+): Promise<string | null> {
+  const { previousStatus } = await upsertCommitment(contractId, commitment);
+  await recordObservedEvent({ contractId, previousStatus, commitment }).catch((err: unknown) => {
+    log.warn({ err }, "failed to record commitment event");
+  });
+  await applyReputationConsequences(contractId, previousStatus, commitment);
+  await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
+    log.warn({ err }, "failed to record SMS notification events");
+  });
+  return previousStatus;
+}
+
+async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects, notifications: NotificationConfig, txHash?: string): Promise<void> {
   if (effects.refreshContractId) {
     const refreshContractId = effects.refreshContractId;
     // A read from moments before the submit can still be in the 5 s read
@@ -241,10 +277,7 @@ async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSid
     clearReadCache();
     await getCommitment(refreshContractId)
       .then((commitment) =>
-        upsertCommitment(refreshContractId, commitment).then(({ previousStatus }) => {
-          applyReputationConsequences(refreshContractId, previousStatus, commitment).catch((err: unknown) => {
-            log.warn({ err }, "failed to apply reputation consequences after submit");
-          });
+        observeCommitment(log, refreshContractId, commitment, notifications).then((previousStatus) => {
           const tranche =
             commitment.status === "Advance1Released" ? 1 :
             commitment.status === "Advance2Released" ? 2 : null;
@@ -524,7 +557,6 @@ export interface BuildServerOptions {
   arbiterNowSecs?: () => number;
   /** Overrides how the agreement routes read a commitment's terms (tests); production reads live via get_commitment/get_oracle_config. */
   agreementFetchTerms?: AgreementRouteOptions["fetchTerms"];
-
 }
 
 /** The production `GET /stats` computation: every cached commitment's live state, plus observed payout times. */
@@ -1857,7 +1889,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       return reply.code(202).send({ status: "PENDING", hash: result.hash });
     }
 
-    await applySubmitSideEffects(req.log, req.body, result.hash);
+    await applySubmitSideEffects(req.log, req.body, notifications, result.hash);
     return result;
   });
 
@@ -1922,7 +1954,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
         allocationMembers: claimed.allocation_members ?? undefined,
         supplierPaymentId: claimed.supplier_payment_id ?? undefined,
         voucherRedemptionIds: claimed.voucher_redemption_ids ?? undefined,
-      }, hash);
+      }, notifications, hash);
     }
     return { status, hash };
   });
@@ -2322,9 +2354,25 @@ export async function buildServer(options: BuildServerOptions = {}) {
     return statement;
   });
 
+  // Event fan-out (#541/#542/#544): every recorded commitment event
+  // enqueues webhook deliveries and recalculates the deadline
+  // schedule. Registered once per process (guard inside), so test
+  // servers built repeatedly do not stack listeners.
+  registerEventHooks({
+    log: (err, msg) => app.log.warn({ err }, msg),
+  });
+  registerStreamRoutes(app);
+  registerWebhookRoutes(app);
+  registerDeadlineContactRoutes(app);
+
   registerAdminRoutes(app);
 
   app.addHook("onClose", async () => {
+    // Let in-flight event fan-out finish while the pool is still open,
+    // then release the SSE LISTEN client (#541): pool.end() would
+    // otherwise wait forever on a checked-out connection.
+    await drainEventHooks().catch(() => undefined);
+    await closeEventNotifier().catch(() => undefined);
     await pool.end();
   });
 

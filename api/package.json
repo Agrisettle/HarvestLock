@@ -10,6 +10,7 @@
     "migrate": "tsx src/db/migrate.ts",
     "payouts": "tsx src/payouts/job.ts",
     "payouts:prod": "node dist/payouts/job.js",
+    "backfill": "tsx scripts/backfill.ts",
     "worker": "tsx src/worker.ts",
     "worker:prod": "node dist/worker.js",
     "migrate:prod": "node dist/db/migrate.js",
@@ -38,11 +39,13 @@
     "dotenv": "^18.0.10",
     "fastify": "^5.12.9",
     "intl-messageformat": "^12.2.2",
+    "nodemailer": "^9.1.1",
     "pdf-lib": "^1.17.1",
     "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
