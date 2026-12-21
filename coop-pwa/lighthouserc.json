@@ -1,0 +1,41 @@
+{
+  "ci": {
+    "collect": {
+      "staticDistDir": "./dist",
+      "url": ["http://localhost/index.html"],
+      "numberOfRuns": 2,
+      "settings": {
+        "throttlingMethod": "simulate",
+        "throttling": {
+          "rttMs": 300,
+          "throughputKbps": 400,
+          "cpuSlowdownMultiplier": 4,
+          "requestLatencyMs": 300,
+          "downloadThroughputKbps": 400,
+          "uploadThroughputKbps": 400
+        },
+        "formFactor": "mobile",
+        "screenEmulation": {
+          "mobile": true,
+          "width": 360,
+          "height": 640,
+          "deviceScaleFactor": 2,
+          "disabled": false
+        },
+        "onlyCategories": ["performance"]
+      }
+    },
+    "assert": {
+      "assertions": {
+        "resource-summary:script:size": ["error", { "maxNumericValue": 122880 }],
+        "resource-summary:stylesheet:size": ["error", { "maxNumericValue": 40960 }],
+        "interactive": ["error", { "maxNumericValue": 10000 }],
+        "first-contentful-paint": ["warn", { "maxNumericValue": 6000 }]
+      }
+    },
+    "upload": {
+      "target": "filesystem",
+      "outputDir": "./.lighthouseci"
+    }
+  }
+}
