@@ -1,6 +1,7 @@
 import {
   Address,
   Contract,
+  FeeBumpTransaction,
   Asset,
   Operation,
   TransactionBuilder,

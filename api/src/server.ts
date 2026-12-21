@@ -102,7 +102,9 @@ import { mediationRoutes } from "./mediationRoutes.js";
 import { evidenceRoutes } from "./evidenceRoutes.js";
 import { monitoringRoutes } from "./monitoringRoutes.js";
 import { lotRoutes } from "./lotRoutes.js";
-import { bindLotForDelivery, getLot } from "./lots.js";
+import { supplierRoutes } from "./supplierRoutes.js";
+import { voucherRoutes } from "./voucherRoutes.js";
+import { bindLotForDelivery, getLot, mirrorLotChainEvent, type LotChainEventType } from "./lots.js";
 import { createObjectStore, type ObjectStore } from "./objectStore.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
 import { appealsRoutes } from "./appealsRoutes.js";
@@ -132,6 +134,15 @@ import {
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
+import { currentTraceIds } from "./telemetry.js";
+import { parseCsvImport } from "./csvImport.js";
+import { generateSeasonStatement, formatStatementText } from "./statements.js";
+import {
+  getRungSettings,
+  upsertRungSettings,
+  recordRung2Consent,
+  type TransparencyRung,
+} from "./db/transparencyRungs.js";
 import {
   upsertElection,
   getElection,
@@ -217,6 +228,8 @@ interface SubmitSideEffects {
   allocationMembers?: StagedAllocationMember[];
   supplierPaymentId?: string;
   voucherRedemptionIds?: string[];
+  lotId?: string;
+  lotChainEventType?: LotChainEventType;
 }
 
 /**
@@ -231,7 +244,45 @@ interface SubmitSideEffects {
  * most once per submission (the atomic claim in
  * db/pendingSubmissions.ts covers the GET path).
  */
-async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects, txHash?: string): Promise<void> {
+/**
+ * Everything the API does after a fresh chain read of a commitment: the
+ * cache refresh, then the two observation-triggered consequences,
+ * reputation (src/reputation.ts) and member SMS (src/notifications.ts).
+ * The two consequences are independent: an SMS failure must not skip a
+ * reputation strike, and neither may fail the caller's request. Both
+ * call sites (GET /commitments/:id and submit's refreshContractId) go
+ * through here so they can never drift apart.
+ */
+async function observeCommitment(
+  log: FastifyBaseLogger,
+  contractId: string,
+  commitment: Commitment,
+  notifications: NotificationConfig,
+): Promise<void> {
+  const { previousStatus } = await upsertCommitment(contractId, commitment);
+  await applyReputationConsequences(contractId, previousStatus, commitment);
+  await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
+    log.warn({ err }, "failed to record SMS notification events");
+  });
+  // #518: a settled commitment queues its member remaining payout for the
+  // cooperative's one-signature approval. Idempotent on replay; best effort so
+  // an SDP/Postgres hiccup never turns an on-chain settlement into an error.
+  if (commitment.status === "Settled") {
+    const total = settledPayoutAmount(commitment);
+    if (total > 0n) {
+      await createSettlementBatch(contractId, total).catch((err: unknown) => {
+        log.warn({ err }, "failed to create settlement payout batch");
+      });
+    }
+  }
+}
+
+async function applySubmitSideEffects(
+  log: FastifyBaseLogger,
+  effects: SubmitSideEffects,
+  notifications: NotificationConfig,
+  txHash?: string,
+): Promise<void> {
   if (effects.refreshContractId) {
     const refreshContractId = effects.refreshContractId;
     // A read from moments before the submit can still be in the 5 s read
@@ -240,31 +291,38 @@ async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSid
     // the API's own cache and the frontend both see the committed state.
     clearReadCache();
     await getCommitment(refreshContractId)
-      .then((commitment) =>
-        upsertCommitment(refreshContractId, commitment).then(({ previousStatus }) => {
-          applyReputationConsequences(refreshContractId, previousStatus, commitment).catch((err: unknown) => {
-            log.warn({ err }, "failed to apply reputation consequences after submit");
-          });
-          const tranche =
-            commitment.status === "Advance1Released" ? 1 :
-            commitment.status === "Advance2Released" ? 2 : null;
-          if (tranche && previousStatus !== commitment.status) {
-            const advanceBps = tranche === 1 ? commitment.advance1_bps : commitment.advance2_bps;
-            const releasedAmount = (commitment.total_amount * BigInt(advanceBps)) / 10000n;
-            const deadline = tranche === 1 ? commitment.advance1_deadline : commitment.advance2_deadline;
-            const expiresAt = deadline > 0n
-              ? new Date(Number(deadline) * 1000).toISOString()
-              : new Date(Date.now() + Number(commitment.claim_window_secs) * 1000).toISOString();
-            return issueReleasedTranche({
-              contractId: refreshContractId,
-              tranche,
-              releasedAmount: releasedAmount.toString(),
-              expiresAt,
+      .then(async (commitment) => {
+        const { previousStatus } = await upsertCommitment(refreshContractId, commitment);
+        await applyReputationConsequences(refreshContractId, previousStatus, commitment);
+        await notifyCommitmentObserved(refreshContractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
+          log.warn({ err }, "failed to record SMS notification events");
+        });
+        if (commitment.status === "Settled") {
+          const total = settledPayoutAmount(commitment);
+          if (total > 0n) {
+            await createSettlementBatch(refreshContractId, total).catch((err: unknown) => {
+              log.warn({ err }, "failed to create settlement payout batch");
             });
           }
-          return undefined;
-        }),
-      )
+        }
+        const tranche =
+          commitment.status === "Advance1Released" ? 1 :
+          commitment.status === "Advance2Released" ? 2 : null;
+        if (tranche && previousStatus !== commitment.status) {
+          const advanceBps = tranche === 1 ? commitment.advance1_bps : commitment.advance2_bps;
+          const releasedAmount = (commitment.total_amount * BigInt(advanceBps)) / 10000n;
+          const deadline = tranche === 1 ? commitment.advance1_deadline : commitment.advance2_deadline;
+          const expiresAt = deadline > 0n
+            ? new Date(Number(deadline) * 1000).toISOString()
+            : new Date(Date.now() + Number(commitment.claim_window_secs) * 1000).toISOString();
+          await issueReleasedTranche({
+            contractId: refreshContractId,
+            tranche,
+            releasedAmount: releasedAmount.toString(),
+            expiresAt,
+          });
+        }
+      })
       .catch((err: unknown) => {
         log.warn({ err }, "failed to refresh commitments cache after submit");
       });
@@ -303,6 +361,15 @@ async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSid
       effects.voucherRedemptionIds,
     ).catch((err: unknown) => {
       log.warn({ err }, "failed to confirm supplier voucher payment");
+    });
+  }
+  if (effects.lotId && effects.lotChainEventType) {
+    await mirrorLotChainEvent({
+      lotId: effects.lotId,
+      type: effects.lotChainEventType,
+      txHash,
+    }).catch((err: unknown) => {
+      log.warn({ err }, "failed to mirror lot chain event after submit");
     });
   }
 }
@@ -778,6 +845,97 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
 
+  // Public impact statistics (issue #577), recomputed at most once a day
+  // (src/stats.ts). Method: docs/impact-stats.md.
+  const impactStats = createStatsCache(options.statsLoader ?? loadImpactStats);
+  app.get("/stats", async (_req, reply) => {
+    const stats = await impactStats();
+    return reply.header("cache-control", "public, max-age=3600").send(stats);
+  });
+
+  app.post<{
+    Body: { draftId?: string; buyerAddress?: string; phoneNumber?: string; ttlMs?: number };
+  }>("/invites", async (req, reply) => {
+    const { draftId, buyerAddress, phoneNumber, ttlMs } = req.body ?? {};
+    if (!draftId || !buyerAddress) {
+      return reply.code(400).send({ error: "draftId and buyerAddress are required" });
+    }
+    const result = await inviteStore.createInvite({ draftId, buyerAddress, phoneNumber, ttlMs });
+    return reply.code(201).send(result);
+  });
+
+  app.get<{ Params: { token: string } }>("/invites/:token", async (req, reply) => {
+    try {
+      const invite = inviteStore.getInvite(req.params.token);
+      // Never echo the invitee's phone number back to whoever holds the link.
+      return reply.send({
+        token: invite.token,
+        draftId: invite.draftId,
+        buyerAddress: invite.buyerAddress,
+        expiresAt: invite.expiresAt,
+      });
+    } catch (err) {
+      if (err instanceof InviteError) {
+        const code = err.code === "NOT_FOUND" ? 404 : 410;
+        return reply.code(code).send({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { token: string }; Body: { cooperativeAddress?: string } }>(
+    "/invites/:token/accept",
+    async (req, reply) => {
+      const cooperativeAddress = req.body?.cooperativeAddress;
+      if (!cooperativeAddress) {
+        return reply.code(400).send({ error: "cooperativeAddress is required" });
+      }
+      try {
+        const result = inviteStore.acceptInvite(req.params.token, cooperativeAddress);
+        return reply.send(result);
+      } catch (err) {
+        if (err instanceof InviteError) {
+          const code = err.code === "NOT_FOUND" ? 404 : 410;
+          return reply.code(code).send({ error: err.message, code: err.code });
+        }
+        throw err;
+      }
+    },
+  );
+
+  const LEGACY_UNVERSIONED_PREFIXES = [
+    "/commitments",
+    "/transactions",
+    "/allocation-members",
+    "/kyb",
+    "/parties",
+    "/suppliers",
+    "/lots",
+    "/vouchers",
+    "/metrics",
+  ];
+  const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
+
+  app.addHook("onRequest", async (req, reply) => {
+    const rawUrl = req.url;
+    const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+    if (
+      !pathOnly.startsWith("/v1/") &&
+      pathOnly !== "/v1" &&
+      LEGACY_UNVERSIONED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))
+    ) {
+      const target = `/v1${rawUrl}`;
+      reply
+        .header("Deprecation", "true")
+        .header("Sunset", API_SUNSET_DATE)
+        .header("Link", `<${target}>; rel=\"successor-version\"`)
+        .redirect(target, 308);
+      return reply;
+    }
+  });
+
+  app.register(
+    async (app) => {
   app.post<{
     Params: { contractId: string; tranche: string };
     Body: { voucherBps: number; categorySplits: unknown[] };
@@ -869,7 +1027,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
         return reply.code(409).send({
           statusCode: 409,
           error: "Conflict",
-          message: "voucher has already been redeemed, is expired, or is unknown",
+          message: result.reason ?? "voucher has already been redeemed, is expired, or is unknown",
         });
       }
       return result.redemption;
@@ -1819,6 +1977,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
       allocationMembers?: StagedAllocationMember[];
       supplierPaymentId?: string;
       voucherRedemptionIds?: string[];
+      lotId?: string;
+      lotChainEventType?: LotChainEventType;
     };
   }>("/transactions/submit", async (req, reply) => {
     // Validated before submitting, not after: a bad refreshContractId
@@ -1848,6 +2008,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
         allocationMembers: req.body.allocationMembers,
         supplierPaymentId: req.body.supplierPaymentId,
         voucherRedemptionIds: req.body.voucherRedemptionIds,
+        lotId: req.body.lotId,
+        lotChainEventType: req.body.lotChainEventType,
       }).catch((err: unknown) => {
         req.log.error(
           { err },
@@ -1857,7 +2019,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       return reply.code(202).send({ status: "PENDING", hash: result.hash });
     }
 
-    await applySubmitSideEffects(req.log, req.body, result.hash);
+    await applySubmitSideEffects(req.log, req.body, notifications, result.hash);
     return result;
   });
 
@@ -1875,8 +2037,12 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
   const objectStore = options.objectStore ?? createObjectStore();
   await app.register(evidenceRoutes, { objectStore });
-  // Warehouse lot intake and lookup: src/lotRoutes.ts (#533, #534, #536).
+  // Warehouse lot intake, receipt lifecycle and lookup: src/lotRoutes.ts (#532, #533, #534, #536).
   await app.register(lotRoutes, { objectStore });
+  // Supplier onboarding/vetting (#531): src/supplierRoutes.ts.
+  await app.register(supplierRoutes, { objectStore });
+  // Voucher expiry/reversal (#529) and programme metrics (#530).
+  await app.register(voucherRoutes);
   // Arbiter console (issue #580): docs/arbiter-console.md.
   await app.register(arbiterRoutes, { nowSecs: options.arbiterNowSecs });
   // Appeals process for reputation strikes (issue #570): src/appealsRoutes.ts.
@@ -1922,7 +2088,9 @@ export async function buildServer(options: BuildServerOptions = {}) {
         allocationMembers: claimed.allocation_members ?? undefined,
         supplierPaymentId: claimed.supplier_payment_id ?? undefined,
         voucherRedemptionIds: claimed.voucher_redemption_ids ?? undefined,
-      }, hash);
+        lotId: claimed.lot_id ?? undefined,
+        lotChainEventType: (claimed.lot_chain_event_type ?? undefined) as LotChainEventType | undefined,
+      }, notifications, hash);
     }
     return { status, hash };
   });
@@ -2321,6 +2489,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
     return statement;
   });
+
+    },
+    { prefix: "/v1" },
+  );
 
   registerAdminRoutes(app);
 

@@ -374,3 +374,57 @@ export function refreshReadyProposalXdr(contractId: string, proposalId: string):
     {},
   );
 }
+
+export interface SupplierConcentrationEntry {
+  supplierId: string;
+  supplierName: string;
+  redemptionCount: number;
+  redemptionValue: string;
+  shareOfRedemptions: number;
+  shareOfRedeemedValue: number;
+}
+
+/** Aggregate voucher programme metrics (#530), no PII. */
+export interface VoucherMetrics {
+  generatedAt: string;
+  issuedCount: number;
+  issuedValue: string;
+  redeemedCount: number;
+  redeemedValue: string;
+  expiredCount: number;
+  expiredValue: string;
+  voidCount: number;
+  voidValue: string;
+  redemptionRate: number;
+  redemptionRateByValue: number;
+  timeToRedeem: {
+    sampleSize: number;
+    averageHours: number | null;
+    averageDays: number | null;
+    medianHours: number | null;
+  };
+  leakage: {
+    expiredCount: number;
+    expiredValue: string;
+    expiredRate: number;
+    expiredValueRate: number;
+    voidCount: number;
+    voidValue: string;
+    voidRate: number;
+    returnedValue: string;
+    returnedValueRate: number;
+  };
+  supplierConcentration: {
+    supplierCount: number;
+    redemptionCount: number;
+    topSupplierShare: number;
+    topSupplierValueShare: number;
+    hhi: number;
+    hhiByValue: number;
+    topSuppliers: SupplierConcentrationEntry[];
+  };
+}
+
+export function getVoucherMetrics(): Promise<VoucherMetrics> {
+  return get<VoucherMetrics>("/v1/metrics/vouchers");
+}

@@ -5,6 +5,7 @@ import { runPayouts } from "../payouts/payouts.js";
 import { reconcileCommitment } from "../payouts/reconcile.js";
 import { adapterFor, sdpModeFromEnv } from "../payouts/sdp.js";
 import { anchor, erase } from "../maintenance.js";
+import { runVoucherLifecycle } from "../db/vouchers.js";
 import { pruneSucceeded, type Schedule } from "./queue.js";
 import type { JobHandler } from "./worker.js";
 
@@ -60,7 +61,16 @@ export async function nightlyMaintenance(log: Log = console.log): Promise<void> 
   await anchor(Keypair.fromSecret(process.env.ANCHOR_TESTNET_SECRET ?? ""));
 }
 
+export async function voucherLifecycleRun(log: Log = console.log): Promise<void> {
+  const result = await runVoucherLifecycle({ provider: smsProviderFromEnv(), log });
+  log(
+    `Voucher lifecycle: ${result.reminders.reminded} reminded, ` +
+      `${result.expiry.expiredCount} expired (${result.expiry.expiredValue} credited back)`,
+  );
+}
+
 export const JOB_HANDLERS: Record<string, JobHandler> = {
+  "vouchers.expire": () => voucherLifecycleRun(),
   "payouts.run": () => payoutsRun(),
   "payouts.reconcile": async () => {
     await payoutsReconcile();
@@ -80,7 +90,11 @@ const DAY = 24 * 60 * MINUTE;
  * every day and fill the dead-letter list.
  */
 export function schedulesFromEnv(env: NodeJS.ProcessEnv = process.env): Schedule[] {
-  const schedules: Schedule[] = [{ name: "jobs.prune", everyMs: DAY }];
+  const schedules: Schedule[] = [
+    { name: "jobs.prune", everyMs: DAY },
+    // #529: nightly voucher reminder + expiry/credit-back run.
+    { name: "vouchers.expire", everyMs: DAY },
+  ];
   if ((env.SDP_MODE || "off") !== "off") {
     schedules.push({ name: "payouts.run", everyMs: Number(env.PAYOUTS_EVERY_MINUTES ?? 5) * MINUTE });
     schedules.push({ name: "payouts.reconcile", everyMs: DAY });

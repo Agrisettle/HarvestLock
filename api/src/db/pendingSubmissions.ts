@@ -25,6 +25,8 @@ export interface PendingSubmissionRow {
   allocation_members: StagedAllocationMember[] | null;
   supplier_payment_id: string | null;
   voucher_redemption_ids: string[] | null;
+  lot_id: string | null;
+  lot_chain_event_type: string | null;
   side_effects_applied_at: string | null;
   created_at: string;
   updated_at: string;
@@ -38,13 +40,15 @@ export async function createPendingSubmission(opts: {
   allocationMembers?: StagedAllocationMember[];
   supplierPaymentId?: string;
   voucherRedemptionIds?: string[];
+  lotId?: string;
+  lotChainEventType?: string;
 }): Promise<PendingSubmissionRow> {
   const hash = opts.hash.toLowerCase();
   const { rows } = await pool.query<PendingSubmissionRow>(
     `INSERT INTO pending_submissions
        (hash, refresh_contract_id, complete_proposal_id, allocation_contract_id, allocation_members,
-        supplier_payment_id, voucher_redemption_ids)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+        supplier_payment_id, voucher_redemption_ids, lot_id, lot_chain_event_type)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (hash) DO UPDATE SET updated_at = now()
      RETURNING *`,
     [
@@ -55,6 +59,8 @@ export async function createPendingSubmission(opts: {
       opts.allocationMembers ? JSON.stringify(opts.allocationMembers) : null,
       opts.supplierPaymentId ?? null,
       opts.voucherRedemptionIds ? JSON.stringify(opts.voucherRedemptionIds) : null,
+      opts.lotId ?? null,
+      opts.lotChainEventType ?? null,
     ],
   );
   const row = rows[0];

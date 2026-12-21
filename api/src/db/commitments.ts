@@ -18,6 +18,8 @@ export interface CommitmentRow {
   advance2_bps: number;
   claim_window_secs: string;
   status: string;
+  grade_price_bps?: number[] | null;
+  contracted_quantity?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -65,10 +67,13 @@ export async function upsertCommitment(contractId: string, c: Commitment): Promi
     const { rows } = await client.query<CommitmentRow>(
       `INSERT INTO commitments
          (contract_id, buyer_address, cooperative_address, warehouse_address, token_address,
-          total_amount, advance1_bps, advance2_bps, claim_window_secs, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          total_amount, advance1_bps, advance2_bps, claim_window_secs, status,
+          grade_price_bps, contracted_quantity)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
        ON CONFLICT (contract_id) DO UPDATE SET
          status = EXCLUDED.status,
+         grade_price_bps = COALESCE(EXCLUDED.grade_price_bps, commitments.grade_price_bps),
+         contracted_quantity = COALESCE(EXCLUDED.contracted_quantity, commitments.contracted_quantity),
          updated_at = now()
        RETURNING *`,
       [
@@ -82,6 +87,8 @@ export async function upsertCommitment(contractId: string, c: Commitment): Promi
         c.advance2_bps,
         c.claim_window_secs.toString(),
         c.status,
+        JSON.stringify(c.grade_price_bps ?? null),
+        c.contracted_quantity ?? null,
       ],
     );
     const row = rows[0];
@@ -95,6 +102,16 @@ export async function upsertCommitment(contractId: string, c: Commitment): Promi
   } finally {
     client.release();
   }
+}
+
+/** Cached grade table for a commitment, or null when the cache row predates it. */
+export async function getCachedGradeSchedule(contractId: string): Promise<number[] | null> {
+  const { rows } = await pool.query<{ grade_price_bps: number[] | null }>(
+    "SELECT grade_price_bps FROM commitments WHERE contract_id = $1",
+    [contractId],
+  );
+  const schedule = rows[0]?.grade_price_bps;
+  return Array.isArray(schedule) && schedule.length > 0 ? schedule : null;
 }
 
 /** Default page size for the commitments list when the caller passes no (or an unusable) limit. */

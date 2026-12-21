@@ -77,6 +77,7 @@
   "voice.toggleLabel": "Voice guide",
   "voice.toggleOn": "On",
   "voice.toggleOff": "Off",
+  "voice.iconLayoutLabel": "Large icons",
 
   "voucherElection.heading": "Cash/voucher split election",
   "voucherElection.locked": "Election locked after tranche release",
