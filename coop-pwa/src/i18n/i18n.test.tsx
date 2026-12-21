@@ -29,10 +29,16 @@ function Probe() {
 }
 
 describe("i18n catalogs", () => {
-  it("falls back to English key by key, then to the key itself", () => {
-    // yo/ha/ig ship empty on purpose: an untranslated key must still render.
-    expect(catalogs.yo).toEqual({});
-    expect(translate("yo", "app.connectWallet")).toBe("Connect wallet");
+  it("has full key coverage in every supported language (#562)", () => {
+    const englishKeys = Object.keys(catalogs.en);
+    for (const locale of ["yo", "ha", "ig"] as const) {
+      const localeKeys = new Set(Object.keys(catalogs[locale]));
+      const missing = englishKeys.filter((key) => !localeKeys.has(key));
+      expect(missing, `${locale}.json is missing: ${missing.join(", ")}`).toEqual([]);
+    }
+  });
+
+  it("falls back to the key itself when a key is truly unknown", () => {
     expect(translate("yo", "no.such.key" as TranslationKey)).toBe("no.such.key");
   });
 

@@ -7,6 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "check:bundle-size": "node scripts/check-bundle-size.mjs",
+    "check:bundle-budget": "node scripts/check-bundle-budget.mjs",
+    "check:i18n": "node scripts/check-i18n-coverage.mjs",
+    "lhci": "lhci autorun",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run"
@@ -17,6 +20,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@lhci/cli": "^0.17.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
