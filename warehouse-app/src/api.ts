@@ -1,8 +1,62 @@
 import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
-import { OfflineRedemptionError } from "./offlineRedemptionQueue";
+import { OfflineRedemptionError, setOfflineIdentity as setRedemptionOfflineIdentity, clearQueuedRedemptionsForIdentity } from "./offlineRedemptionQueue";
+import { createSessionClient, isSessionExpiredError, SessionExpiredError, type SessionState } from "../../packages/session/src/index";
+
+export { isSessionExpiredError, SessionExpiredError };
+export type { SessionState };
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+
+let challengeSigner: ((challenge: string, address: string) => Promise<string>) | null = null;
+let offlineHooks: {
+  setIdentity?: (identity: string | null) => void;
+  clear?: (identity: string | null) => Promise<unknown> | unknown;
+} = {};
+
+/** Registers the connected wallet's SEP-53 message signer and offline-queue cleanup hooks (#508). */
+export function configureApiSession(opts: {
+  signChallenge: (challenge: string, address: string) => Promise<string>;
+  setOfflineIdentity?: (identity: string | null) => void;
+  clearOfflineActions?: (identity: string | null) => Promise<unknown> | unknown;
+}): void {
+  challengeSigner = opts.signChallenge;
+  offlineHooks = { setIdentity: opts.setOfflineIdentity, clear: opts.clearOfflineActions };
+}
+
+const session = createSessionClient({
+  apiUrl: API_URL,
+  fetchImpl: (input, init) => (init === undefined ? fetch(input) : fetch(input, init)),
+  signChallenge: (challenge, address) => {
+    if (!challengeSigner) throw new Error("Connect a wallet before signing in");
+    return challengeSigner(challenge, address);
+  },
+  onStateChange: (state) => {
+    const identity = state.status === "authenticated" ? state.address : null;
+    setRedemptionOfflineIdentity(identity);
+    offlineHooks.setIdentity?.(identity);
+  },
+  onSignOut: async (identity) => {
+    await clearQueuedRedemptionsForIdentity(identity);
+    await offlineHooks.clear?.(identity);
+  },
+});
+
+export async function startSession(address: string) {
+  return session.authenticate(address);
+}
+
+export function signOutSession(): Promise<void> {
+  return session.signOut();
+}
+
+export function getSessionState(): SessionState {
+  return session.getState();
+}
+
+export function subscribeSession(listener: (state: SessionState) => void): () => void {
+  return session.subscribe(listener);
+}
 
 /** Mirrors api/src/db/../stellar/client.ts's Commitment (via server.ts's
  * serializeCommitment) -- every bigint on the chain type comes back as a
@@ -126,7 +180,7 @@ async function toApiError(path: string, res: Response): Promise<ApiError> {
 async function get<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await withRetry(() => fetch(`${API_URL}${path}`));
+    res = await withRetry(() => session.authorizedFetch(`${API_URL}${path}`));
   } catch (err) {
     if (err instanceof TypeError) throw new OfflineRedemptionError(err.message, { cause: err });
     throw err;
@@ -139,7 +193,7 @@ async function get<T>(path: string): Promise<T> {
 
 async function post<T>(path: string, body: unknown, opts: { retry?: boolean } = {}): Promise<T> {
   const send = () =>
-    fetch(`${API_URL}${path}`, {
+    session.authorizedFetch(`${API_URL}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),

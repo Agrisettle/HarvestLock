@@ -31,6 +31,15 @@ export interface QueuedClaim {
   tranche: 1 | 2;
   queuedAt: number;
   profileId?: string;
+  /** Wallet address this item was queued under; used to clear on sign-out (#508). */
+  identity?: string;
+}
+
+let offlineIdentity: string | null = null;
+
+/** Set by the session layer so queued claims are tagged with the signed-in wallet. */
+export function setOfflineIdentity(identity: string | null): void {
+  offlineIdentity = identity;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -99,7 +108,13 @@ export async function enqueueClaim(contractId: string, tranche: 1 | 2, profileId
           resolve(existing.result as number);
           return;
         }
-        const req = store.add({ contractId, tranche, queuedAt: Date.now(), ...(profileId ? { profileId } : {}) });
+        const req = store.add({
+          contractId,
+          tranche,
+          queuedAt: Date.now(),
+          ...(profileId ? { profileId } : {}),
+          ...(offlineIdentity ? { identity: offlineIdentity } : {}),
+        });
         req.onsuccess = () => resolve(req.result as number);
         req.onerror = () => reject(req.error);
       };
@@ -130,6 +145,37 @@ export async function removeQueuedClaim(id: number): Promise<void> {
       const req = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME).delete(id);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Clears queued claims tied to an identity on sign-out (#508). Passing no
+ * identity clears every queued claim. Returns the number removed.
+ */
+export async function clearQueuedClaimsForIdentity(identity?: string | null): Promise<number> {
+  const db = await openDb();
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      let removed = 0;
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor) return;
+        const item = cursor.value as QueuedClaim;
+        if (!identity || item.identity === identity || item.profileId === identity) {
+          cursor.delete();
+          removed += 1;
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(removed);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
   } finally {
     db.close();
