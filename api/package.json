@@ -34,7 +34,7 @@
     "@opentelemetry/sdk-node": "^0.303.0",
     "@opentelemetry/sdk-trace": "^3.2.0",
     "@opentelemetry/semantic-conventions": "^1.45.0",
-    "@simplewebauthn/server": "^13.3.3",
+    "@simplewebauthn/server": "^14.2.1",
     "@stellar/stellar-sdk": "^17.5.0",
     "dotenv": "^18.0.10",
     "fastify": "^5.12.10",
