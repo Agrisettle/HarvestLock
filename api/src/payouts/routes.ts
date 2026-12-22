@@ -17,6 +17,7 @@ import {
   returnToCooperative,
 } from "./payouts.js";
 import { adapterFor, sdpModeFromEnv } from "./sdp.js";
+import { assertMemberPayoutAllowed, memberSessionFromRequest } from "../memberAuthRoutes.js";
 
 const SESSION_MS = 10 * 60_000;
 
@@ -126,6 +127,11 @@ export function registerPayoutRoutes(app: FastifyInstance) {
       if (choice !== "cash_out" && choice !== "keep") {
         throw new BadRequestError("choice must be cash_out or keep");
       }
+      // A member session may carry an explicit SIM-swap / phone-change
+      // cool-down. Enforce it on payout-affecting actions before the claim
+      // can be changed.
+      const member = await memberSessionFromRequest(req);
+      if (member) await assertMemberPayoutAllowed(member);
       return { claim: await choosePayoutClaim(req.params.token, choice) };
     },
   );

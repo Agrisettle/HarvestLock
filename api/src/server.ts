@@ -107,6 +107,8 @@ import { createObjectStore, type ObjectStore } from "./objectStore.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
 import { appealsRoutes } from "./appealsRoutes.js";
 import { profileRoutes } from "./profileRoutes.js";
+import { registerMemberAuthRoutes as memberAuthRoutes } from "./memberAuthRoutes.js";
+import { registerSessionAuthRoutes as sessionAuthRoutes } from "./sessionAuthRoutes.js";
 import { agreementRoutes, type AgreementRouteOptions } from "./agreement/routes.js";
 import { jobRoutes } from "./jobs/routes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
@@ -822,6 +824,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
     "/allocation-members",
     "/kyb",
     "/parties",
+    "/auth",
+    "/member-auth",
   ];
   const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
 
@@ -1970,6 +1974,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(agreementRoutes, { fetchTerms: options.agreementFetchTerms });
   // Public reputation profiles (#569) and their verifiable-credential export (#571): src/profileRoutes.ts.
   await app.register(profileRoutes);
+  // Phone + OTP member login with SIM-swap safeguards (#507): src/memberAuthRoutes.ts.
+  await app.register(memberAuthRoutes, { smsProvider: notifications.provider });
+  // Wallet challenge -> access/refresh sessions for the three frontends (#508): src/sessionAuthRoutes.ts.
+  await app.register(sessionAuthRoutes);
 
   // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
   await app.register(monitoringRoutes, {});

@@ -7,10 +7,25 @@ import { ConfigurationError } from "../errors.js";
  * MTN/Airtel/Glo/9mobile delivery) as something to verify, not assume, so
  * swapping gateways must stay a one-file change.
  */
+export interface SimSwapSignal {
+  /** True when the provider says this number was SIM-swapped recently. */
+  swappedRecently: boolean;
+  /** When the provider says the SIM last changed, if it exposes that time. */
+  changedAt?: Date | string | null;
+}
+
 export interface SmsProvider {
   readonly name: string;
   /** `to` is digits-only international format, e.g. 2348012345678. Throws on rejection. */
   send(to: string, text: string): Promise<{ messageId: string | null }>;
+  /**
+   * Optional SIM-swap signal. Providers that expose one (a licensed
+   * partner or carrier API) implement this; the default/Termii path
+   * leaves it undefined, which the member-auth flow treats as "no signal"
+   * rather than assuming the number is safe. When present, a recent-swap
+   * answer blocks payout-affecting actions for the cooldown window.
+   */
+  simSwapSignal?(to: string): Promise<SimSwapSignal | null>;
 }
 
 /**
