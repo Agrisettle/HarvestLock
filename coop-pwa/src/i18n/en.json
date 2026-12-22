@@ -109,7 +109,7 @@
   "recovery.vetoes": "Vetoes: {count}",
   "recovery.timelock": "Time lock: {time}",
 
-  "voucherElection.heading": "Cash/voucher split election",
+  "voucherElection.heading": "Cash/voucher split election — Tranche {tranche}",
   "voucherElection.locked": "Election locked after tranche release",
   "voucherElection.voucherBps": "Voucher percentage (basis points)",
   "voucherElection.seedBps": "Seed allocation (basis points)",

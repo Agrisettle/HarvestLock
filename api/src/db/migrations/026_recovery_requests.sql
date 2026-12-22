@@ -1,7 +1,7 @@
 CREATE TABLE recovery_requests (
   id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   cooperative_address   TEXT NOT NULL,
-  current_lead_address  TEXT NOT NOT NULL,
+  current_lead_address  TEXT NOT NULL,
   replacement_lead_address TEXT,
   requested_by_profile  TEXT,
   requester_phone       TEXT,
