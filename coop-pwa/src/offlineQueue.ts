@@ -30,6 +30,7 @@ export interface QueuedClaim {
   contractId: string;
   tranche: 1 | 2;
   queuedAt: number;
+  profileId?: string;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -85,7 +86,7 @@ export function isOfflineError(err: unknown): boolean {
   return err instanceof OfflineError;
 }
 
-export async function enqueueClaim(contractId: string, tranche: 1 | 2): Promise<number> {
+export async function enqueueClaim(contractId: string, tranche: 1 | 2, profileId?: string): Promise<number> {
   const db = await openDb();
   try {
     return await new Promise((resolve, reject) => {
@@ -98,7 +99,7 @@ export async function enqueueClaim(contractId: string, tranche: 1 | 2): Promise<
           resolve(existing.result as number);
           return;
         }
-        const req = store.add({ contractId, tranche, queuedAt: Date.now() });
+        const req = store.add({ contractId, tranche, queuedAt: Date.now(), ...(profileId ? { profileId } : {}) });
         req.onsuccess = () => resolve(req.result as number);
         req.onerror = () => reject(req.error);
       };

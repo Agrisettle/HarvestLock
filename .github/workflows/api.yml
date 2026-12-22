@@ -1,6 +1,8 @@
 name: api
 
 on:
+  schedule:
+    - cron: "17 5 * * 1"
   push:
     branches: [main]
     paths:
@@ -40,6 +42,27 @@ permissions:
 # secret.
 
 jobs:
+  recovery-drill:
+    name: Weekly recovery drill (testnet)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    env:
+      STELLAR_RPC_URL: https://soroban-testnet.stellar.org
+      STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - run: npm ci
+      - name: Run 2-of-3 key recovery exercise
+        run: npm run recovery-drill
+
   build:
     name: API / typecheck + build + migrate + test (network-free)
     runs-on: ubuntu-latest
