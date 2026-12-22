@@ -241,6 +241,29 @@ interface SubmitSideEffects {
  * most once per submission (the atomic claim in
  * db/pendingSubmissions.ts covers the GET path).
  */
+/**
+ * Everything the API does after a fresh chain read of a commitment: the
+ * cache refresh, then the two observation-triggered consequences,
+ * reputation (src/reputation.ts) and member SMS (src/notifications.ts).
+ * The two consequences are independent: an SMS failure must not skip a
+ * reputation strike, and neither may fail the caller's request. GET
+ * /commitments/:id goes through here; submit's refreshContractId path in
+ * applySubmitSideEffects runs the same cache refresh and reputation step
+ * inline, plus voucher tranche issuance.
+ */
+async function observeCommitment(
+  log: FastifyBaseLogger,
+  contractId: string,
+  commitment: Commitment,
+  notifications: NotificationConfig,
+): Promise<void> {
+  const { previousStatus } = await upsertCommitment(contractId, commitment);
+  await applyReputationConsequences(contractId, previousStatus, commitment);
+  await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
+    log.warn({ err }, "failed to record SMS notification events");
+  });
+}
+
 async function applySubmitSideEffects(
   log: FastifyBaseLogger,
   effects: SubmitSideEffects,
@@ -792,6 +815,36 @@ export async function buildServer(options: BuildServerOptions = {}) {
   });
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
+
+  const LEGACY_UNVERSIONED_PREFIXES = [
+    "/commitments",
+    "/transactions",
+    "/allocation-members",
+    "/kyb",
+    "/parties",
+  ];
+  const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
+
+  app.addHook("onRequest", async (req, reply) => {
+    const rawUrl = req.url;
+    const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+    if (
+      !pathOnly.startsWith("/v1/") &&
+      pathOnly !== "/v1" &&
+      LEGACY_UNVERSIONED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))
+    ) {
+      const target = `/v1${rawUrl}`;
+      reply
+        .header("Deprecation", "true")
+        .header("Sunset", API_SUNSET_DATE)
+        .header("Link", `<${target}>; rel="successor-version"`)
+        .redirect(target, 308);
+      return reply;
+    }
+  });
+
+  app.register(
+    async (app) => {
 
   app.post<{
     Params: { contractId: string; tranche: string };
@@ -1965,7 +2018,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId", async (req) => {
     requireValidContractId(req.params.contractId);
     const commitment = await getCommitment(req.params.contractId);
-    await notifyCommitmentObserved(req.params.contractId, null, commitment, notifications, req.log).catch((err: unknown) => {
+    await observeCommitment(req.log, req.params.contractId, commitment, notifications).catch((err: unknown) => {
       req.log.warn({ err }, "failed to refresh commitments cache");
     });
     return serializeCommitment(commitment);
@@ -2353,6 +2406,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
     return statement;
   });
+
+    },
+    { prefix: "/v1" },
+  );
 
   registerAdminRoutes(app);
 
