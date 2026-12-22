@@ -31,6 +31,7 @@ import { CommitmentList } from "./components/CommitmentList";
 import { CreateCommitmentForm, type CreateCommitmentFields, parseGradePriceBps } from "./components/CreateCommitmentForm";
 import { KybSection } from "./components/KybSection";
 import { ArbiterConsole } from "./components/ArbiterConsole";
+import { PushNotificationsToggle } from "./components/PushNotificationsToggle";
 
 /** One page of the commitments list. Mirrors the API's default page size
  * (api/src/db/commitments.ts's DEFAULT_PAGE_SIZE) — the API clamps above
@@ -312,6 +313,7 @@ export default function App() {
           {walletAddress ? (
             <>
               <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+              <PushNotificationsToggle party={walletAddress} />
               {sessionState.status === "authenticated" ? (
                 <button type="button" className="wallet-button" onClick={() => void handleSignOut()}>
                   Sign out
@@ -418,6 +420,7 @@ export default function App() {
               onCancelled={() => loadDetail(selectedId)}
               onReassigned={() => loadDetail(selectedId)}
               onDisputeChanged={() => loadDetail(selectedId)}
+              onOverDeliveryUpdated={() => loadDetail(selectedId)}
             />
           )}
         </section>

@@ -147,6 +147,19 @@ async function post<T>(path: string, body: unknown, opts: { retry?: boolean } = 
   return res.json() as Promise<T>;
 }
 
+async function del<T>(path: string, body: unknown): Promise<T> {
+  const res = await session.authorizedFetch(`${API_URL}${path}`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const responseBody = await res.text();
+    throw new Error(`${path} -> ${res.status}: ${responseBody}`);
+  }
+  return res.json() as Promise<T>;
+}
+
 /** Live chain read — the source of truth. Also refreshes the API's cache as a side effect. */
 export function getCommitment(contractId: string): Promise<CommitmentDetail> {
   return get<CommitmentDetail>(`/commitments/${encodeURIComponent(contractId)}`);
@@ -564,4 +577,95 @@ export function consentRung2(
     signerPublicKey,
     role,
   });
+}
+
+// ---- Over-delivery offers (issue #621) ----
+
+export type OverDeliveryOfferStatus = "pending" | "accepted" | "declined" | "expired";
+
+export interface OverDeliveryOffer {
+  id: string;
+  contract_id: string;
+  quantity: number;
+  unit_price: string;
+  total_amount: string;
+  offered_at: string;
+  expires_at: string;
+  status: OverDeliveryOfferStatus;
+}
+
+export function getOverDeliveryOffer(contractId: string): Promise<{ offer: OverDeliveryOffer | null }> {
+  return get<{ offer: OverDeliveryOffer | null }>(
+    `/commitments/${encodeURIComponent(contractId)}/over-delivery-offer`,
+  );
+}
+
+export function acceptOverDeliveryOffer(
+  contractId: string,
+  offerId: string,
+  buyerPublicKey: string,
+): Promise<{ xdr: string; offer: OverDeliveryOffer }> {
+  return post<{ xdr: string; offer: OverDeliveryOffer }>(
+    `/commitments/${encodeURIComponent(contractId)}/over-delivery-offer/${encodeURIComponent(offerId)}/accept`,
+    { buyerPublicKey, sourcePublicKey: buyerPublicKey },
+  );
+}
+
+export function declineOverDeliveryOffer(
+  contractId: string,
+  offerId: string,
+  buyerPublicKey: string,
+): Promise<{ offer: OverDeliveryOffer }> {
+  return post<{ offer: OverDeliveryOffer }>(
+    `/commitments/${encodeURIComponent(contractId)}/over-delivery-offer/${encodeURIComponent(offerId)}/decline`,
+    { buyerPublicKey },
+  );
+}
+
+// ---- Web Push subscriptions and preferences (issue #624) ----
+
+export const PUSH_EVENTS = [
+  "delivery_confirmed",
+  "settlement_complete",
+  "advance_released",
+  "dispute_flagged",
+  "dispute_resolved",
+  "over_delivery_offer",
+] as const;
+export type PushEvent = (typeof PUSH_EVENTS)[number];
+export type PushPreferences = Record<PushEvent, boolean>;
+
+export function getPushPublicKey(): Promise<{ publicKey: string | null }> {
+  return get<{ publicKey: string | null }>("/push/public-key");
+}
+
+export function savePushSubscription(
+  party: string,
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+): Promise<{ ok: boolean }> {
+  return post<{ ok: boolean }>("/push/subscriptions", { party, subscription });
+}
+
+export function removePushSubscription(party: string, endpoint: string): Promise<{ ok: boolean; removed: boolean }> {
+  return del<{ ok: boolean; removed: boolean }>("/push/subscriptions", { party, endpoint });
+}
+
+export function getPushPreferences(party: string): Promise<{ preferences: PushPreferences }> {
+  return get<{ preferences: PushPreferences }>(`/push/preferences?party=${encodeURIComponent(party)}`);
+}
+
+export async function updatePushPreferences(
+  party: string,
+  preferences: Partial<PushPreferences>,
+): Promise<{ preferences: PushPreferences }> {
+  const res = await session.authorizedFetch(`${API_URL}/push/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ party, preferences }),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`/push/preferences -> ${res.status}: ${body}`);
+  }
+  return res.json() as Promise<{ preferences: PushPreferences }>;
 }

@@ -28,6 +28,7 @@ import { SupplierRedemptionSection } from "./components/SupplierRedemptionSectio
 import { IntakePanel } from "./components/IntakePanel";
 import { LotTicketPanel } from "./components/LotTicketPanel";
 import { ScannerPage } from "./components/ScannerPage";
+import { PushNotificationsToggle } from "./components/PushNotificationsToggle";
 import { parseLotIdFromScan } from "./scanner";
 
 // Issue #508: challenge signing uses the connected wallet's SEP-53 message signer;
@@ -227,6 +228,7 @@ export default function App() {
           {walletAddress ? (
             <>
               <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+              <PushNotificationsToggle party={walletAddress} />
               {sessionState.status === "authenticated" ? (
                 <button type="button" className="wallet-button" onClick={() => void handleSignOut()}>
                   Sign out

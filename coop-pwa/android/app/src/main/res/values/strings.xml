@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HarvestLock Coop</string>
+    <string name="title_activity_main">HarvestLock Coop</string>
+    <string name="package_name">com.harvestlock.coop</string>
+    <string name="custom_url_scheme">com.harvestlock.coop</string>
+</resources>

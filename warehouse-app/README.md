@@ -155,3 +155,9 @@ document of up to 2 MB, each signed over its SHA-256, and can correct its
 own entries by superseding them. `src/evidence.ts` is byte-identical
 across buyer-app, coop-pwa and warehouse-app. See
 [`../docs/dispute-evidence.md`](../docs/dispute-evidence.md).
+
+**Web Push for operators** (#624, `src/push.ts`, `src/components/PushNotificationsToggle.tsx`):
+connects the header toggle to the API's subscription and preference routes.
+Delivery events prefer the buyer and warehouse operator, and a browser that
+returns 404/410 is removed from the server list. Covered by `push.test.ts` and
+`PushNotificationsToggle.test.tsx`.

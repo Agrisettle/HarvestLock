@@ -34,6 +34,7 @@ import {
 import { getActiveProfile, installProfileAutoLock, lockProfiles } from "./sharedProfiles";
 import { ProfileSwitcher } from "./components/ProfileSwitcher";
 import { RecoverySection } from "./components/RecoverySection";
+import { enableBackgroundSync, isNativeAndroid } from "./native";
 
 // Issue #508: challenge signing uses the connected wallet's SEP-53 message signer.
 configureApiSession({
@@ -51,6 +52,11 @@ export default function App() {
 function AppContent() {
   const { t } = useI18n();
   useEffect(() => installProfileAutoLock(), []);
+  // Issue #623: inside the Android wrapper, ask the native plugin for periodic
+  // background sync so queued offline actions flush even with no tab open.
+  useEffect(() => {
+    if (isNativeAndroid()) void enableBackgroundSync(15);
+  }, []);
   const [voiceEnabled, setVoiceEnabled] = useState(readVoiceModeEnabled);
   const [iconFirst, setIconFirst] = useState(readIconFirstLayout);
   function toggleVoiceEnabled(enabled: boolean) {

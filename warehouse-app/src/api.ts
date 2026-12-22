@@ -428,3 +428,56 @@ export function refreshReadyProposalXdr(contractId: string, proposalId: string):
     {},
   );
 }
+
+// ---- Web Push subscriptions and preferences (issue #624) ----
+
+export const PUSH_EVENTS = [
+  "delivery_confirmed",
+  "settlement_complete",
+  "advance_released",
+  "dispute_flagged",
+  "dispute_resolved",
+  "over_delivery_offer",
+] as const;
+export type PushEvent = (typeof PUSH_EVENTS)[number];
+export type PushPreferences = Record<PushEvent, boolean>;
+
+export function getPushPublicKey(): Promise<{ publicKey: string | null }> {
+  return get<{ publicKey: string | null }>("/push/public-key");
+}
+
+export function savePushSubscription(
+  party: string,
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+): Promise<{ ok: boolean }> {
+  return post<{ ok: boolean }>("/push/subscriptions", { party, subscription });
+}
+
+export function removePushSubscription(party: string, endpoint: string): Promise<{ ok: boolean; removed: boolean }> {
+  const res = session.authorizedFetch(`${API_URL}/push/subscriptions`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ party, endpoint }),
+  });
+  return res.then(async (r) => {
+    if (!r.ok) throw await toApiError("/push/subscriptions", r);
+    return r.json() as Promise<{ ok: boolean; removed: boolean }>;
+  });
+}
+
+export function getPushPreferences(party: string): Promise<{ preferences: PushPreferences }> {
+  return get<{ preferences: PushPreferences }>(`/push/preferences?party=${encodeURIComponent(party)}`);
+}
+
+export async function updatePushPreferences(
+  party: string,
+  preferences: Partial<PushPreferences>,
+): Promise<{ preferences: PushPreferences }> {
+  const res = await session.authorizedFetch(`${API_URL}/push/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ party, preferences }),
+  });
+  if (!res.ok) throw await toApiError("/push/preferences", res);
+  return res.json() as Promise<{ preferences: PushPreferences }>;
+}

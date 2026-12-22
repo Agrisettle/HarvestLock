@@ -260,3 +260,16 @@ and `docs/qa/issue-51-finalize-dispute-resolution.md`.
 
 **Deferred**: auth, ERP integration (see above) — neither exists yet,
 don't assume it does.
+
+**Over-delivery offers** (#621, `src/components/OverDeliveryOfferSection.tsx`):
+a buyer viewing a `Delivered` commitment sees any pending first-refusal offer
+on surplus quantity. Accepting calls the API to build the top-up XDR, signs it
+with the buyer's wallet, and submits it; declining records the refusal.
+Expired offers are read-only and their Accept button is disabled. Verified by
+`OverDeliveryOfferSection.test.tsx` and `overDelivery.test.ts`.
+
+**Web Push** (#624, `src/push.ts`, `src/components/PushNotificationsToggle.tsx`):
+the header offers subscribe/unsubscribe; the subscription is registered with
+the API and the browser is unsubscribed after the server record is removed.
+Preferences live on the API and are checked per event. The generated service
+worker imports `public/push-sw.js` to show notifications.
