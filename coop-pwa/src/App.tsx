@@ -344,11 +344,11 @@ function AppContent() {
               <span className="wallet-address">{`${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`}</span>
               {sessionState.status === "authenticated" ? (
                 <button type="button" className="wallet-button" onClick={() => void handleSignOut()}>
-                  Sign out
+                  {t("app.signOut")}
                 </button>
               ) : (
                 <button type="button" className="wallet-button" onClick={() => void handleSignIn()}>
-                  Sign in
+                  {t("app.signIn")}
                 </button>
               )}
             </>
@@ -363,8 +363,8 @@ function AppContent() {
       <main id="main-content" tabIndex={-1}>
         {sessionState.status === "expired" && (
           <div className="error-banner" role="alert">
-            Your session expired. Your unsent form values are kept.{" "}
-            <button type="button" onClick={() => void handleSignIn()}>Sign in again</button>
+            {t("app.sessionExpired")}{" "}
+            <button type="button" onClick={() => void handleSignIn()}>{t("app.signInAgain")}</button>
           </div>
         )}
         {sessionError && <div className="error-banner" role="alert">{sessionError}</div>}
