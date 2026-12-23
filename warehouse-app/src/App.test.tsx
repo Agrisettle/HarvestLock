@@ -14,6 +14,7 @@ import { withAvailableActions } from "./testActions";
 vi.mock("./wallet", () => ({
   connectWallet: vi.fn(),
   signTransactionXdr: vi.fn(),
+  signMessage: vi.fn(),
 }));
 
 const summary: CommitmentSummary = {

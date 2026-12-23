@@ -49,7 +49,7 @@ export function VoucherElectionSection({ contractId, tranche, releasedAmount }: 
 
   return (
     <section aria-labelledby={headingId}>
-      <h3 id={headingId}>{t("voucherElection.heading")} — Tranche {tranche}</h3>
+      <h3 id={headingId}>{t("voucherElection.heading", { tranche })}</h3>
       {locked && <div role="status">{t("voucherElection.locked")}</div>}
       <form onSubmit={submit}>
         <label htmlFor="voucher-bps">{t("voucherElection.voucherBps")}</label>

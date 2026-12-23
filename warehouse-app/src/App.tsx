@@ -7,14 +7,46 @@ import {
   buildTx,
   buildConfirmDeliveryTx,
   submitTx,
+  configureApiSession,
+  startSession,
+  signOutSession,
+  getSessionState,
+  subscribeSession,
+  type SessionState,
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
   type Lot,
 } from "./api";
-import { connectWallet, signTransactionXdr } from "./wallet";
+import { connectWallet, signMessage, signTransactionXdr } from "./wallet";
+import {
+  setOfflineIdentity as setIntakeOfflineIdentity,
+  clearPendingIntakesForIdentity,
+} from "./offlineIntake";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
 import { SupplierRedemptionSection } from "./components/SupplierRedemptionSection";
+import { IntakePanel } from "./components/IntakePanel";
+import { LotTicketPanel } from "./components/LotTicketPanel";
+import { ScannerPage } from "./components/ScannerPage";
+import { parseLotIdFromScan } from "./scanner";
+
+// Issue #508: challenge signing uses the connected wallet's SEP-53 message signer;
+// sign-out also clears queued offline intakes tied to that wallet identity.
+configureApiSession({
+  signChallenge: (challenge, address) => signMessage(challenge, address),
+  setOfflineIdentity: setIntakeOfflineIdentity,
+  clearOfflineActions: clearPendingIntakesForIdentity,
+});
+
+type View = "commitments" | "intake" | "scan" | "lot";
+
+function viewFromHash(hash: string): { view: View; lotId: string | null } {
+  const lotId = parseLotIdFromScan(hash);
+  if (lotId) return { view: "lot", lotId };
+  if (/^#\/?scan\b/i.test(hash)) return { view: "scan", lotId: null };
+  if (/^#\/?intake\b/i.test(hash)) return { view: "intake", lotId: null };
+  return { view: "commitments", lotId: null };
+}
 
 export default function App() {
   const [route, setRoute] = useState(() => viewFromHash(typeof window !== "undefined" ? window.location.hash : ""));
@@ -36,6 +68,26 @@ export default function App() {
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [supplierId, setSupplierId] = useState("");
+  const [sessionState, setSessionState] = useState<SessionState>(() => getSessionState());
+  const [sessionError, setSessionError] = useState<string | null>(null);
+
+  useEffect(() => subscribeSession(setSessionState), []);
+
+  const handleSignIn = useCallback(async () => {
+    if (!walletAddress) return;
+    setSessionError(null);
+    try {
+      await startSession(walletAddress);
+    } catch (err) {
+      setSessionError(err instanceof Error ? err.message : String(err));
+    }
+  }, [walletAddress]);
+
+  const handleSignOut = useCallback(async () => {
+    setSessionError(null);
+    await signOutSession();
+    setWalletAddress(null);
+  }, []);
 
   const [scannedLot, setScannedLot] = useState<Lot | null>(null);
   const [scannedLotError, setScannedLotError] = useState<string | null>(null);
@@ -173,7 +225,18 @@ export default function App() {
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <span className="tag">attestations · testnet</span>
           {walletAddress ? (
-            <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+            <>
+              <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+              {sessionState.status === "authenticated" ? (
+                <button type="button" className="wallet-button" onClick={() => void handleSignOut()}>
+                  Sign out
+                </button>
+              ) : (
+                <button type="button" className="wallet-button" onClick={() => void handleSignIn()}>
+                  Sign in
+                </button>
+              )}
+            </>
           ) : (
             <button className="wallet-button" onClick={handleConnectWallet}>
               Connect wallet
@@ -194,47 +257,18 @@ export default function App() {
       </nav>
 
       <main id="main-content" tabIndex={-1}>
-        {route.view === "intake" && <IntakePanel />}
-        {walletError && <div className="error-banner">{walletError}</div>}
-
-        <form
-          className="lookup"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (lookupInput.trim()) loadDetail(lookupInput.trim());
-          }}
-        >
-          <label htmlFor="contract-lookup" className="sr-only">
-            Contract ID
-          </label>
-          <input
-            id="contract-lookup"
-            value={lookupInput}
-            onChange={(e) => setLookupInput(e.target.value)}
-            placeholder="Contract ID (C...)"
-            spellCheck={false}
-          />
-          <button type="submit" disabled={!lookupInput.trim()}>
-            Look up
-          </button>
-        </form>
-        <form
-          className="lookup"
-          onSubmit={(event) => event.preventDefault()}
-        >
-          <label htmlFor="supplier-id">Supplier ID</label>
-          <input
-            id="supplier-id"
-            value={supplierId}
-            onChange={(event) => setSupplierId(event.target.value)}
-            placeholder="Supplier UUID"
-          />
-        </form>
-        {supplierId && (
-          <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
+        {sessionState.status === "expired" && (
+          <div className="error-banner" role="alert">
+            Your session expired. Your unsent form values are kept.{" "}
+            <button type="button" onClick={() => void handleSignIn()}>Sign in again</button>
+          </div>
         )}
+        {sessionError && <div className="error-banner" role="alert">{sessionError}</div>}
+        {route.view === "intake" && <IntakePanel />}
 
-        {selectedId && (
+        {route.view === "scan" && <ScannerPage onOpenLot={openLot} />}
+
+        {route.view === "lot" && (
           <section>
             {scannedLotLoading && <div className="loading-state" role="status" aria-live="polite">Reading lot…</div>}
             {scannedLotError && <div className="error-banner" role="alert">{scannedLotError}</div>}
@@ -269,6 +303,18 @@ export default function App() {
                 Look up
               </button>
             </form>
+            <form className="lookup" onSubmit={(event) => event.preventDefault()}>
+              <label htmlFor="supplier-id">Supplier ID</label>
+              <input
+                id="supplier-id"
+                value={supplierId}
+                onChange={(event) => setSupplierId(event.target.value)}
+                placeholder="Supplier UUID"
+              />
+            </form>
+            {supplierId && (
+              <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
+            )}
 
             {selectedId && (
               <section>

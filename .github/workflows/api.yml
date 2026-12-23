@@ -1,6 +1,8 @@
 name: api
 
 on:
+  schedule:
+    - cron: "17 5 * * 1"
   push:
     branches: [main]
     paths:
@@ -40,6 +42,27 @@ permissions:
 # secret.
 
 jobs:
+  recovery-drill:
+    name: Weekly recovery drill (testnet)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    env:
+      STELLAR_RPC_URL: https://soroban-testnet.stellar.org
+      STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - run: npm ci
+      - name: Run 2-of-3 key recovery exercise
+        run: npm run recovery-drill
+
   build:
     name: API / typecheck + build + migrate + test (network-free)
     runs-on: ubuntu-latest
@@ -104,4 +127,4 @@ jobs:
         run: npm run migrate
 
       - name: test (server.test.ts + reputation.test.ts + retry.test.ts + reputation v2/appeals/profile/credentials + exposureLimits.test.ts + agreement.test.ts + csvImport/statements -- no Stellar network calls)
-        run: npx vitest run test/server.test.ts test/reputation.test.ts test/retry.test.ts test/reputationEngine.test.ts test/appeals.test.ts test/profile.test.ts test/credentials.test.ts test/exposureLimits.test.ts test/agreement.test.ts src/csvImport.test.ts src/statements.test.ts
+        run: npx vitest run test/server.test.ts test/reputation.test.ts test/retry.test.ts test/reputationEngine.test.ts test/appeals.test.ts test/profile.test.ts test/credentials.test.ts test/exposureLimits.test.ts test/agreement.test.ts test/memberAuth.test.ts test/sessionAuth.test.ts src/csvImport.test.ts src/statements.test.ts
