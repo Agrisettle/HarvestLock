@@ -8,10 +8,16 @@ import {
   buildInitializeTx,
   recordExposure,
   updateRungSettings,
+  configureApiSession,
+  startSession,
+  signOutSession,
+  getSessionState,
+  subscribeSession,
+  type SessionState,
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
 } from "./api";
-import { connectWallet, signTransactionXdr } from "./wallet";
+import { connectWallet, signMessage, signTransactionXdr } from "./wallet";
 import {
   available as passkeyAvailable,
   checkLockPolicy,
@@ -25,12 +31,18 @@ import { CommitmentList } from "./components/CommitmentList";
 import { CreateCommitmentForm, type CreateCommitmentFields, parseGradePriceBps } from "./components/CreateCommitmentForm";
 import { KybSection } from "./components/KybSection";
 import { ArbiterConsole } from "./components/ArbiterConsole";
+import { PushNotificationsToggle } from "./components/PushNotificationsToggle";
 
 /** One page of the commitments list. Mirrors the API's default page size
  * (api/src/db/commitments.ts's DEFAULT_PAGE_SIZE) — the API clamps above
  * its own maximum regardless, so this only picks the size the UI walks
  * the list in. */
 const PAGE_SIZE = 20;
+
+// Issue #508: challenge signing uses the connected wallet's SEP-53 message signer.
+configureApiSession({
+  signChallenge: (challenge, address) => signMessage(challenge, address),
+});
 
 export default function App() {
   const [commitments, setCommitments] = useState<CommitmentSummary[]>([]);
@@ -53,6 +65,27 @@ export default function App() {
   const [walletError, setWalletError] = useState<string | null>(null);
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [sessionState, setSessionState] = useState<SessionState>(() => getSessionState());
+  const [sessionError, setSessionError] = useState<string | null>(null);
+
+  useEffect(() => subscribeSession(setSessionState), []);
+
+  const handleSignIn = useCallback(async () => {
+    if (!walletAddress) return;
+    setSessionError(null);
+    try {
+      await startSession(walletAddress);
+    } catch (err) {
+      setSessionError(err instanceof Error ? err.message : String(err));
+    }
+  }, [walletAddress]);
+
+  const handleSignOut = useCallback(async () => {
+    setSessionError(null);
+    await signOutSession();
+    setWalletAddress(null);
+    setPasskeyAccount(null);
+  }, []);
 
   useEffect(() => {
     void passkeyAvailable()
@@ -278,7 +311,19 @@ export default function App() {
           </button>
           <span className="tag">read-only reads · testnet</span>
           {walletAddress ? (
-            <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+            <>
+              <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+              <PushNotificationsToggle party={walletAddress} />
+              {sessionState.status === "authenticated" ? (
+                <button type="button" className="wallet-button" onClick={() => void handleSignOut()}>
+                  Sign out
+                </button>
+              ) : (
+                <button type="button" className="wallet-button" onClick={() => void handleSignIn()}>
+                  Sign in
+                </button>
+              )}
+            </>
           ) : (
             <>
               <button className="wallet-button" onClick={handleConnectWallet}>
@@ -295,6 +340,13 @@ export default function App() {
       </header>
 
       <main id="main-content" tabIndex={-1}>
+        {sessionState.status === "expired" && (
+          <div className="error-banner" role="alert">
+            Your session expired. Your unsent form values are kept.{" "}
+            <button type="button" onClick={() => void handleSignIn()}>Sign in again</button>
+          </div>
+        )}
+        {sessionError && <div className="error-banner" role="alert">{sessionError}</div>}
         {walletError && <div className="error-banner" role="alert">{walletError}</div>}
 
         {view === "arbiter" ? (
@@ -368,6 +420,7 @@ export default function App() {
               onCancelled={() => loadDetail(selectedId)}
               onReassigned={() => loadDetail(selectedId)}
               onDisputeChanged={() => loadDetail(selectedId)}
+              onOverDeliveryUpdated={() => loadDetail(selectedId)}
             />
           )}
         </section>

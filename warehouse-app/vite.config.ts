@@ -48,6 +48,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,png,svg}"],
+        // Issue #624: the generated worker imports the Web Push handlers.
+        importScripts: ["push-sw.js"],
         // Same rationale as buyer-app: storybook reuses this vite config,
         // its manager bundle exceeds the default 2 MiB precache ceiling.
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

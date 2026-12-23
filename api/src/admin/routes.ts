@@ -63,7 +63,8 @@ export function registerAdminRoutes(app: FastifyInstance): void {
       // Views
       admin.get("/parties", { preHandler: readGuard }, async () => ({ items: [] }));
       admin.get("/commitments", { preHandler: readGuard }, async () => ({ items: [] }));
-      admin.get("/jobs", { preHandler: readGuard }, async () => ({ items: [] }));
+      // No /jobs stub here: src/jobs/routes.ts owns GET /admin/jobs for
+      // real (#588); a stub here collided with it at registration.
       admin.get("/webhooks", { preHandler: readGuard }, async () => ({ items: [] }));
       admin.get("/reconciliation", { preHandler: readGuard }, async () => ({
         status: "ok",

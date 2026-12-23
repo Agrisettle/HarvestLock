@@ -8,6 +8,7 @@ per frontend, each walking the app's defining user journey end to end:
 | `tests/buyer-app.spec.ts` | Buyer creates a commitment (#198), proposes reassignment (#45), settles a Delivered commitment (#41), and proposes/approves/finalizes cancellation (#42–44) | The create/settle flows complete against the real API and chain; cancellation proposals stage the right parties, auth-entry rejection is recoverable, and a refreshed ready envelope finalizes to the on-chain state |
 | `tests/coop-pwa.spec.ts` | Cooperative claims advance tranche 1 (#199); records an allocation ledger (#54); flags a dispute (#59); proposes resolving one (#60) | The claim loop against a real Locked-and-released commitment; `set_allocation` persists hashes/shares with no phone number; `flag_dispute` flips the chain status; a resolution proposal stages the other two parties and their approval signs |
 | `tests/warehouse-app.spec.ts` | Warehouse operator confirms a delivery | The confirm form's submit lands a real partial delivery with the entered quantity and settlement maths |
+| `tests/full-lifecycle.spec.ts` | Issue #622 terminal outcomes: Settled, Cancelled, Defaulted, Forfeited, partial delivery and Disputed | Terminal status plus party balance checks; deadline-gated outcomes are skipped with their reason because the API floors are 1 h / 24 h |
 
 The QA issues (#45, #54, #59, #60) each exercise a rejection path before
 the happy path — the injected wallet answers with Freighter's own declined

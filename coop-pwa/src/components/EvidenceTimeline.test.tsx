@@ -66,7 +66,7 @@ describe("EvidenceTimeline, coop-pwa (issue #579)", () => {
     expect(JSON.parse(posts()[0]![1].body)).toMatchObject({ kind: "reading", value: "13.4", supersedes: ENTRY_ID, submitterPublicKey: COOP });
   });
 
-  it("translates through the catalog, falling back to English key by key", async () => {
+  it("translates through the catalog, with a per-key override winning over the shipped translation", async () => {
     timeline.items = [{ ...reading, detail: { ...reading.detail, supersededBy: "22222222-2222-2222-2222-222222222222" } }];
     render(
       <I18nProvider
@@ -76,12 +76,15 @@ describe("EvidenceTimeline, coop-pwa (issue #579)", () => {
         <EvidenceTimeline commitment={commitment} contractId="CXXX" walletAddress={BUYER} />
       </I18nProvider>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Sign and open the timeline" }));
-    const list = await screen.findByRole("list", { name: "Dispute timeline" });
+    // #562: ha.json ships a full translation; an override for one key must
+    // still win over it, and keys with no override still show the real
+    // Hausa translation (not an English fallback, now that there is none).
+    await userEvent.click(screen.getByRole("button", { name: "Sanya hannu kuma buɗe tsarin lokaci" }));
+    const list = await screen.findByRole("list", { name: "Tsarin lokacin takaddama" });
     expect(within(list).getByText("HA: reading")).toBeInTheDocument();
     expect(within(list).getByText(/HA: superseded/)).toBeInTheDocument();
     expect(within(list).getByText(/HA: evidence/)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Dispute timeline" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tsarin lokacin takaddama" })).toBeInTheDocument();
   });
 
   it("submits a note", async () => {
