@@ -51,6 +51,35 @@ import { registerSmsWebhookRoutes } from "./sms/webhooks.js";
 import { whatsAppProviderFromEnv, type WhatsAppProvider } from "./whatsapp/provider.js";
 import { registerUssdRoutes } from "./ussd/session.js";
 import {
+  webPushSenderFromEnv,
+  dispatchPushEvent,
+  pushEventsForStatus,
+  vapidPublicKeyFromEnv,
+  validateSubscriptionInput,
+  normalizePreferences,
+  PushValidationError,
+  type PushSender,
+} from "./push.js";
+import {
+  dbPushStore,
+  upsertPushSubscription,
+  deletePushSubscription,
+  getPushPreferences,
+  upsertPushPreferences,
+} from "./db/pushSubscriptions.js";
+import {
+  acceptOverDeliveryOffer,
+  declineOverDeliveryOffer,
+  validateCreateOfferInput,
+  OverDeliveryOfferError,
+} from "./overDelivery.js";
+import {
+  createOverDeliveryOffer,
+  getOverDeliveryOffer,
+  getOverDeliveryOfferById,
+  updateOverDeliveryOfferStatus,
+} from "./db/overDeliveryOffers.js";
+import {
   checkVerifiedBuyersKybStatus,
   kybConfigFromEnv,
   createKybChallenge,
@@ -105,13 +134,34 @@ import { lotRoutes } from "./lotRoutes.js";
 import { supplierRoutes } from "./supplierRoutes.js";
 import { voucherRoutes } from "./voucherRoutes.js";
 import { bindLotForDelivery, getLot, mirrorLotChainEvent, type LotChainEventType } from "./lots.js";
+import { assertWithinCooperativeCapacity, getCooperativeCapacityStatus, setCooperativeCapacity } from "./db/capacity.js";
+import { getEventIndexerHealth } from "./eventIndexer.js";
+import { recordInitializeEvent } from "./eventProjection.js";
 import { createObjectStore, type ObjectStore } from "./objectStore.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
 import { appealsRoutes } from "./appealsRoutes.js";
 import { profileRoutes } from "./profileRoutes.js";
+import { registerMemberAuthRoutes as memberAuthRoutes } from "./memberAuthRoutes.js";
+import { registerSessionAuthRoutes as sessionAuthRoutes } from "./sessionAuthRoutes.js";
 import { agreementRoutes, type AgreementRouteOptions } from "./agreement/routes.js";
 import { jobRoutes } from "./jobs/routes.js";
+import { recordObservedEvent, closeEventNotifier } from "./events/store.js";
+import { drainEventHooks, registerEventHooks } from "./events/hooks.js";
+import { registerStreamRoutes } from "./events/stream.js";
+import { registerWebhookRoutes } from "./webhooks/routes.js";
+import { registerDeadlineContactRoutes } from "./deadlineRoutes.js";
+
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
+import { recoveryRoutes, processRecoveryTimeLocks } from "./recoveryRoutes.js";
+import { currentTraceIds } from "./telemetry.js";
+import {
+  getRungSettings,
+  upsertRungSettings,
+  recordRung2Consent,
+  type TransparencyRung,
+} from "./db/transparencyRungs.js";
+import { parseCsvImport } from "./csvImport.js";
+import { generateSeasonStatement, formatStatementText } from "./statements.js";
 import {
   createProposal,
   findActiveProposal,
@@ -134,15 +184,6 @@ import {
   eraseAllocationMember,
   type StagedAllocationMember,
 } from "./db/allocationMembers.js";
-import { currentTraceIds } from "./telemetry.js";
-import { parseCsvImport } from "./csvImport.js";
-import { generateSeasonStatement, formatStatementText } from "./statements.js";
-import {
-  getRungSettings,
-  upsertRungSettings,
-  recordRung2Consent,
-  type TransparencyRung,
-} from "./db/transparencyRungs.js";
 import {
   upsertElection,
   getElection,
@@ -245,21 +286,40 @@ interface SubmitSideEffects {
  * db/pendingSubmissions.ts covers the GET path).
  */
 /**
- * Everything the API does after a fresh chain read of a commitment: the
- * cache refresh, then the two observation-triggered consequences,
- * reputation (src/reputation.ts) and member SMS (src/notifications.ts).
- * The two consequences are independent: an SMS failure must not skip a
- * reputation strike, and neither may fail the caller's request. Both
- * call sites (GET /commitments/:id and submit's refreshContractId) go
- * through here so they can never drift apart.
+ * The observation point for a live chain read: refresh the commitments
+ * cache, record the witnessed status transition in the event log
+ * (#541-#544 — recording publishes to SSE subscribers, fans out webhooks
+ * and recalculates the deadline schedule via src/events/hooks.ts), apply
+ * reputation consequences, queue SMS notifications and dispatch Web Push
+ * (#624). Every step is best-effort past the cache write itself: the read
+ * has already succeeded.
  */
+function dispatchStatusPush(
+  log: FastifyBaseLogger,
+  contractId: string,
+  previousStatus: string | null,
+  commitment: Commitment,
+  pushSender: PushSender | null,
+): void {
+  if (!pushSender) return;
+  for (const { event, parties } of pushEventsForStatus(previousStatus, commitment)) {
+    void dispatchPushEvent({ store: dbPushStore, sender: pushSender, event, parties, contractId, log }).catch((err: unknown) => {
+      log.warn({ err }, "push dispatch failed");
+    });
+  }
+}
+
 async function observeCommitment(
   log: FastifyBaseLogger,
   contractId: string,
   commitment: Commitment,
   notifications: NotificationConfig,
-): Promise<void> {
+  pushSender: PushSender | null = null,
+): Promise<string | null> {
   const { previousStatus } = await upsertCommitment(contractId, commitment);
+  await recordObservedEvent({ contractId, previousStatus, commitment }).catch((err: unknown) => {
+    log.warn({ err }, "failed to record commitment event");
+  });
   await applyReputationConsequences(contractId, previousStatus, commitment);
   await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
     log.warn({ err }, "failed to record SMS notification events");
@@ -275,6 +335,8 @@ async function observeCommitment(
       });
     }
   }
+  dispatchStatusPush(log, contractId, previousStatus, commitment, pushSender);
+  return previousStatus;
 }
 
 async function applySubmitSideEffects(
@@ -282,6 +344,7 @@ async function applySubmitSideEffects(
   effects: SubmitSideEffects,
   notifications: NotificationConfig,
   txHash?: string,
+  pushSender: PushSender | null = null,
 ): Promise<void> {
   if (effects.refreshContractId) {
     const refreshContractId = effects.refreshContractId;
@@ -292,19 +355,8 @@ async function applySubmitSideEffects(
     clearReadCache();
     await getCommitment(refreshContractId)
       .then(async (commitment) => {
-        const { previousStatus } = await upsertCommitment(refreshContractId, commitment);
-        await applyReputationConsequences(refreshContractId, previousStatus, commitment);
-        await notifyCommitmentObserved(refreshContractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
-          log.warn({ err }, "failed to record SMS notification events");
-        });
-        if (commitment.status === "Settled") {
-          const total = settledPayoutAmount(commitment);
-          if (total > 0n) {
-            await createSettlementBatch(refreshContractId, total).catch((err: unknown) => {
-              log.warn({ err }, "failed to create settlement payout batch");
-            });
-          }
-        }
+        // observeCommitment also queues the settlement payout batch (#518).
+        const previousStatus = await observeCommitment(log, refreshContractId, commitment, notifications, pushSender);
         const tranche =
           commitment.status === "Advance1Released" ? 1 :
           commitment.status === "Advance2Released" ? 2 : null;
@@ -591,6 +643,8 @@ export interface BuildServerOptions {
   arbiterNowSecs?: () => number;
   /** Overrides how the agreement routes read a commitment's terms (tests); production reads live via get_commitment/get_oracle_config. */
   agreementFetchTerms?: AgreementRouteOptions["fetchTerms"];
+  /** Issue #624: Web Push sender. Tests inject a capture sender; production reads VAPID_* from env. */
+  pushSender?: PushSender | null;
 
 }
 
@@ -663,6 +717,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
     whatsAppProvider: options.whatsAppProvider ?? whatsAppProviderFromEnv(),
     ussdShortCode: ussdShortCodeFromEnv(),
   };
+  const pushSender: PushSender | null =
+    options.pushSender === undefined ? webPushSenderFromEnv() : options.pushSender;
   // Same boot-time resolution for buyer KYB (src/kyb.ts): enforcing
   // with no trusted anchor configured is refused here rather than
   // silently blocking every new commitment.
@@ -795,6 +851,42 @@ export async function buildServer(options: BuildServerOptions = {}) {
     const smsConfigured = Boolean(process.env.SMS_PROVIDER_URL || process.env.TWILIO_ACCOUNT_SID);
     const smsStatus: "ok" | "unconfigured" = smsConfigured ? "ok" : "unconfigured";
 
+    const maxEventLag = Number(process.env.EVENT_INGEST_MAX_LAG_LEDGERS ?? 100);
+    let eventsStatus: {
+      status: "ok" | "lagging" | "unknown";
+      lagLedgers: number | null;
+      lastIndexedLedger: number | null;
+      latestLedger: number | null;
+      lastRunAt: string | null;
+    } = {
+      status: "unknown",
+      lagLedgers: null,
+      lastIndexedLedger: null,
+      latestLedger: null,
+      lastRunAt: null,
+    };
+    try {
+      if (database === "ok") {
+        const eventHealth = await getEventIndexerHealth();
+        if (eventHealth) {
+          eventsStatus = {
+            status:
+              eventHealth.lagLedgers === null
+                ? "unknown"
+                : eventHealth.lagLedgers > (Number.isFinite(maxEventLag) ? maxEventLag : 100)
+                  ? "lagging"
+                  : "ok",
+            lagLedgers: eventHealth.lagLedgers,
+            lastIndexedLedger: eventHealth.lastIndexedLedger,
+            latestLedger: eventHealth.latestLedger,
+            lastRunAt: eventHealth.lastRunAt,
+          };
+        }
+      }
+    } catch (err) {
+      app.log.error({ err }, "health check could not read event indexer lag");
+    }
+
     const incidents: Array<{
       id: string;
       title: string;
@@ -838,13 +930,13 @@ export async function buildServer(options: BuildServerOptions = {}) {
         sms: {
           status: smsStatus,
         },
+        events: eventsStatus,
       },
       incidents,
     });
   });
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
-
   // Public impact statistics (issue #577), recomputed at most once a day
   // (src/stats.ts). Method: docs/impact-stats.md.
   const impactStats = createStatsCache(options.statsLoader ?? loadImpactStats);
@@ -903,12 +995,15 @@ export async function buildServer(options: BuildServerOptions = {}) {
     },
   );
 
+
   const LEGACY_UNVERSIONED_PREFIXES = [
     "/commitments",
     "/transactions",
     "/allocation-members",
     "/kyb",
     "/parties",
+    "/auth",
+    "/member-auth",
     "/suppliers",
     "/lots",
     "/vouchers",
@@ -928,7 +1023,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       reply
         .header("Deprecation", "true")
         .header("Sunset", API_SUNSET_DATE)
-        .header("Link", `<${target}>; rel=\"successor-version\"`)
+        .header("Link", `<${target}>; rel="successor-version"`)
         .redirect(target, 308);
       return reply;
     }
@@ -1187,6 +1282,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
       if (!Number.isInteger(b.contractedQuantity) || b.contractedQuantity <= 0 || b.contractedQuantity > 0xffff_ffff) {
         throw new BadRequestError(`contractedQuantity must be a positive integer (max 4294967295), got ${b.contractedQuantity}`);
       }
+      // #537: off-chain double-pledging guard. No declared capacity means no cap.
+      await assertWithinCooperativeCapacity(b.cooperative, b.contractedQuantity, contractId);
       if (
         !Array.isArray(b.gradePriceBps) ||
         b.gradePriceBps.length === 0 ||
@@ -1264,6 +1361,24 @@ export async function buildServer(options: BuildServerOptions = {}) {
           gradePriceBps: b.gradePriceBps,
           oracleConfig: parsedOracleConfig,
         }),
+      });
+      // #540: record the immutable terms as the genesis event for the
+      // event-sourced commitments projection. The on-chain commitment_created
+      // event only includes metadata, so without this replay cannot rebuild
+      // the full row.
+      await recordInitializeEvent(contractId, {
+        buyer: b.buyer,
+        cooperative: b.cooperative,
+        warehouseOperator: b.warehouseOperator,
+        token: b.token,
+        totalAmount: totalAmount.toString(),
+        advance1Bps: b.advance1Bps,
+        advance2Bps: b.advance2Bps,
+        claimWindowSecs: String(claimWindowSecs),
+        remainderWindowSecs: String(remainderWindowSecs),
+        deliveryWindowSecs: String(deliveryWindowSecs),
+        contractedQuantity: b.contractedQuantity,
+        gradePriceBps: b.gradePriceBps,
       });
       return { xdr };
     },
@@ -2019,7 +2134,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       return reply.code(202).send({ status: "PENDING", hash: result.hash });
     }
 
-    await applySubmitSideEffects(req.log, req.body, notifications, result.hash);
+    await applySubmitSideEffects(req.log, req.body, notifications, result.hash, pushSender);
     return result;
   });
 
@@ -2033,6 +2148,23 @@ export async function buildServer(options: BuildServerOptions = {}) {
    */
   // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
   await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+  // Guardian recovery coordination and time-lock keeper (#514): src/recoveryRoutes.ts.
+  await app.register(recoveryRoutes, {
+    smsProvider: notifications.provider,
+    submitFinalXdr: async (signedXdr: string) => {
+      const result = await submitSignedTransaction(signedXdr);
+      return { hash: result.hash };
+    },
+  });
+  app.post("/admin/recovery/process", async () => ({
+    completed: await processRecoveryTimeLocks({
+      smsProvider: notifications.provider,
+      submitFinalXdr: async (signedXdr: string) => {
+        const result = await submitSignedTransaction(signedXdr);
+        return { hash: result.hash };
+      },
+    }),
+  }));
 
   // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
   const objectStore = options.objectStore ?? createObjectStore();
@@ -2051,6 +2183,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(agreementRoutes, { fetchTerms: options.agreementFetchTerms });
   // Public reputation profiles (#569) and their verifiable-credential export (#571): src/profileRoutes.ts.
   await app.register(profileRoutes);
+  // Phone + OTP member login with SIM-swap safeguards (#507): src/memberAuthRoutes.ts.
+  await app.register(memberAuthRoutes, { smsProvider: notifications.provider });
+  // Wallet challenge -> access/refresh sessions for the three frontends (#508): src/sessionAuthRoutes.ts.
+  await app.register(sessionAuthRoutes);
 
   // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
   await app.register(monitoringRoutes, {});
@@ -2090,7 +2226,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
         voucherRedemptionIds: claimed.voucher_redemption_ids ?? undefined,
         lotId: claimed.lot_id ?? undefined,
         lotChainEventType: (claimed.lot_chain_event_type ?? undefined) as LotChainEventType | undefined,
-      }, notifications, hash);
+      }, notifications, hash, pushSender);
     }
     return { status, hash };
   });
@@ -2101,7 +2237,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   app.get<{ Params: { contractId: string } }>("/commitments/:contractId", async (req) => {
     requireValidContractId(req.params.contractId);
     const commitment = await getCommitment(req.params.contractId);
-    await observeCommitment(req.log, req.params.contractId, commitment, notifications).catch((err: unknown) => {
+    await observeCommitment(req.log, req.params.contractId, commitment, notifications, pushSender).catch((err: unknown) => {
       req.log.warn({ err }, "failed to refresh commitments cache");
     });
     return serializeCommitment(commitment);
@@ -2207,6 +2343,133 @@ export async function buildServer(options: BuildServerOptions = {}) {
     return reply.code(204).send();
   });
 
+  // ---- Over-delivery offers (issue #621, src/overDelivery.ts) ----
+  // A cooperative (or the API's own delivery confirmation flow) offers the
+  // buyer first refusal on surplus quantity. Accepting returns the unsigned
+  // on-chain top-up XDR for the buyer's wallet to sign; expired offers are
+  // rejected here and never reach the chain.
+  app.post<{
+    Params: { contractId: string };
+    Body: { quantity?: unknown; unitPrice?: unknown; expiresInSecs?: unknown };
+  }>("/commitments/:contractId/over-delivery-offers", async (req, reply) => {
+    requireValidContractId(req.params.contractId);
+    try {
+      const input = validateCreateOfferInput({ contractId: req.params.contractId, ...(req.body ?? {}) });
+      const offer = await createOverDeliveryOffer(input);
+      const commitment = await getCommitment(req.params.contractId).catch(() => null);
+      if (commitment && pushSender) {
+        void dispatchPushEvent({
+          store: dbPushStore,
+          sender: pushSender,
+          event: "over_delivery_offer",
+          parties: [commitment.buyer],
+          contractId: req.params.contractId,
+          log: req.log,
+        }).catch((err: unknown) => req.log.warn({ err }, "over-delivery push dispatch failed"));
+      }
+      return reply.code(201).send({ offer });
+    } catch (err) {
+      if (err instanceof OverDeliveryOfferError) throw new HttpError(err.statusCode, err.message);
+      throw err;
+    }
+  });
+
+  app.get<{ Params: { contractId: string } }>("/commitments/:contractId/over-delivery-offer", async (req) => {
+    requireValidContractId(req.params.contractId);
+    return { offer: await getOverDeliveryOffer(req.params.contractId) };
+  });
+
+  app.post<{
+    Params: { contractId: string; offerId: string };
+    Body: { buyerPublicKey?: string; sourcePublicKey?: string };
+  }>("/commitments/:contractId/over-delivery-offer/:offerId/accept", async (req, reply) => {
+    const { contractId, offerId } = req.params;
+    requireValidContractId(contractId);
+    requireValidUuid(offerId, "offerId");
+    const buyerPublicKey = req.body?.buyerPublicKey ?? "";
+    const sourcePublicKey = req.body?.sourcePublicKey ?? "";
+    requireValidPublicKey(buyerPublicKey, "buyerPublicKey");
+    requireValidPublicKey(sourcePublicKey, "sourcePublicKey");
+    const commitment = await getCommitment(contractId);
+    if (buyerPublicKey !== commitment.buyer) throw new ForbiddenError("Only the buyer can accept an over-delivery offer.");
+    const offer = await getOverDeliveryOfferById(contractId, offerId);
+    if (!offer) throw new NotFoundError("over-delivery offer not found");
+    try {
+      const { offer: accepted, topUp } = acceptOverDeliveryOffer(offer);
+      const xdr = await buildInvokeTransaction({
+        contractId,
+        method: "accept_over_delivery",
+        sourcePublicKey,
+        args: [nativeToScVal(topUp.quantity, { type: "u32" })],
+      });
+      const updated = (await updateOverDeliveryOfferStatus(contractId, offerId, "accepted")) ?? accepted;
+      return reply.send({ xdr, offer: updated });
+    } catch (err) {
+      if (err instanceof OverDeliveryOfferError) throw new HttpError(err.statusCode, err.message);
+      throw err;
+    }
+  });
+
+  app.post<{
+    Params: { contractId: string; offerId: string };
+    Body: { buyerPublicKey?: string };
+  }>("/commitments/:contractId/over-delivery-offer/:offerId/decline", async (req) => {
+    const { contractId, offerId } = req.params;
+    requireValidContractId(contractId);
+    requireValidUuid(offerId, "offerId");
+    const buyerPublicKey = req.body?.buyerPublicKey ?? "";
+    requireValidPublicKey(buyerPublicKey, "buyerPublicKey");
+    const commitment = await getCommitment(contractId);
+    if (buyerPublicKey !== commitment.buyer) throw new ForbiddenError("Only the buyer can decline an over-delivery offer.");
+    const offer = await getOverDeliveryOfferById(contractId, offerId);
+    if (!offer) throw new NotFoundError("over-delivery offer not found");
+    try {
+      const declined = declineOverDeliveryOffer(offer);
+      const updated = (await updateOverDeliveryOfferStatus(contractId, offerId, "declined")) ?? declined;
+      return { offer: updated };
+    } catch (err) {
+      if (err instanceof OverDeliveryOfferError) throw new HttpError(err.statusCode, err.message);
+      throw err;
+    }
+  });
+
+  // ---- Web Push subscriptions and preferences (issue #624, src/push.ts) ----
+  app.get("/push/public-key", async () => ({ publicKey: vapidPublicKeyFromEnv() }));
+
+  app.post<{ Body: unknown }>("/push/subscriptions", async (req, reply) => {
+    try {
+      const subscription = validateSubscriptionInput(req.body);
+      requireValidPublicKey(subscription.party, "party");
+      await upsertPushSubscription(subscription);
+      return reply.code(201).send({ ok: true });
+    } catch (err) {
+      if (err instanceof PushValidationError) throw new BadRequestError(err.message);
+      throw err;
+    }
+  });
+
+  app.delete<{ Body: { party?: string; endpoint?: string } }>("/push/subscriptions", async (req) => {
+    const party = req.body?.party ?? "";
+    const endpoint = req.body?.endpoint ?? "";
+    requireValidPublicKey(party, "party");
+    if (!endpoint) throw new BadRequestError("endpoint is required.");
+    const removed = await deletePushSubscription(party, endpoint);
+    return { ok: true, removed };
+  });
+
+  app.get<{ Querystring: { party?: string } }>("/push/preferences", async (req) => {
+    const party = req.query.party ?? "";
+    requireValidPublicKey(party, "party");
+    return { preferences: await getPushPreferences(party) };
+  });
+
+  app.put<{ Body: { party?: string; preferences?: Record<string, unknown> } }>("/push/preferences", async (req) => {
+    const party = req.body?.party ?? "";
+    requireValidPublicKey(party, "party");
+    const preferences = normalizePreferences(req.body?.preferences);
+    return { preferences: await upsertPushPreferences(party, preferences) };
+  });
+
   // Per-event SMS delivery counts for one commitment (issue #7). Counts
   // only: never a recipient, phone number, or member hash. Reads the
   // local record, not the chain, so it reflects what this API has
@@ -2308,6 +2571,23 @@ export async function buildServer(options: BuildServerOptions = {}) {
     }
     return report;
   });
+
+  // ---- Cooperative declared capacity (#537) ----
+  app.put<{ Params: { address: string }; Body: { capacityQuantity?: unknown } }>(
+    "/cooperatives/:address/capacity",
+    async (req) => {
+      requireValidPublicKey(req.params.address, "address");
+      return setCooperativeCapacity(req.params.address, req.body?.capacityQuantity);
+    },
+  );
+
+  app.get<{ Params: { address: string }; Querystring: { pendingQuantity?: string } }>(
+    "/cooperatives/:address/capacity",
+    async (req) => {
+      requireValidPublicKey(req.params.address, "address");
+      return getCooperativeCapacityStatus(req.params.address, req.query.pendingQuantity);
+    },
+  );
 
   // ---- Warehouse capacity calendar and booking (#619) ----
   app.put<{
@@ -2490,13 +2770,30 @@ export async function buildServer(options: BuildServerOptions = {}) {
     return statement;
   });
 
+  registerStreamRoutes(app);
+  registerWebhookRoutes(app);
+  registerDeadlineContactRoutes(app);
+
     },
     { prefix: "/v1" },
   );
 
+  // Event fan-out (#541/#542/#544): every recorded commitment event
+  // enqueues webhook deliveries and recalculates the deadline
+  // schedule. Registered once per process (guard inside), so test
+  // servers built repeatedly do not stack listeners.
+  registerEventHooks({
+    log: (err, msg) => app.log.warn({ err }, msg),
+  });
+
   registerAdminRoutes(app);
 
   app.addHook("onClose", async () => {
+    // Let in-flight event fan-out finish while the pool is still open,
+    // then release the SSE LISTEN client (#541): pool.end() would
+    // otherwise wait forever on a checked-out connection.
+    await drainEventHooks().catch(() => undefined);
+    await closeEventNotifier().catch(() => undefined);
     await pool.end();
   });
 

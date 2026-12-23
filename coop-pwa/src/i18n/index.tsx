@@ -21,11 +21,13 @@ import ig from "./ig.json";
  * keeps this app inside scripts/check-bundle-size.mjs's budget without a
  * new runtime dependency.
  *
- * English is the source catalog; every other locale is a partial override
- * keyed the same way. A missing key falls back to English one key at a
- * time, so a catalog can be filled in by a translator at any pace (yo, ha
- * and ig deliberately start empty). Unknown keys fall back to the key
- * itself rather than throwing in production.
+ * English is the source catalog; every other locale is a full translation
+ * keyed the same way (#562: yo, ha and ig now ship 100% key coverage, with
+ * an i18n.test.tsx check and a CI step, scripts/check-i18n-coverage.mjs,
+ * that fails the build if any locale falls behind). A missing key still
+ * falls back to English one key at a time so the app stays usable while a
+ * new key lands. Unknown keys fall back to the key itself rather than
+ * throwing in production.
  */
 
 export const LOCALES = ["en", "yo", "ha", "ig"] as const;

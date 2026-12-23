@@ -1,7 +1,58 @@
 import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
+import { createSessionClient, isSessionExpiredError, SessionExpiredError, type SessionState } from "../../packages/session/src/index";
+
+export { isSessionExpiredError, SessionExpiredError };
+export type { SessionState };
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+
+let challengeSigner: ((challenge: string, address: string) => Promise<string>) | null = null;
+let offlineHooks: {
+  setIdentity?: (identity: string | null) => void;
+  clear?: (identity: string | null) => Promise<unknown> | unknown;
+} = {};
+
+/** Registers the connected wallet's SEP-53 message signer and offline-queue cleanup hooks (#508). */
+export function configureApiSession(opts: {
+  signChallenge: (challenge: string, address: string) => Promise<string>;
+  setOfflineIdentity?: (identity: string | null) => void;
+  clearOfflineActions?: (identity: string | null) => Promise<unknown> | unknown;
+}): void {
+  challengeSigner = opts.signChallenge;
+  offlineHooks = { setIdentity: opts.setOfflineIdentity, clear: opts.clearOfflineActions };
+}
+
+const session = createSessionClient({
+  apiUrl: API_URL,
+  fetchImpl: (input, init) => (init === undefined ? fetch(input) : fetch(input, init)),
+  signChallenge: (challenge, address) => {
+    if (!challengeSigner) throw new Error("Connect a wallet before signing in");
+    return challengeSigner(challenge, address);
+  },
+  onStateChange: (state) => {
+    offlineHooks.setIdentity?.(state.status === "authenticated" ? state.address : null);
+  },
+  onSignOut: async (identity) => {
+    await offlineHooks.clear?.(identity);
+  },
+});
+
+export async function startSession(address: string) {
+  return session.authenticate(address);
+}
+
+export function signOutSession(): Promise<void> {
+  return session.signOut();
+}
+
+export function getSessionState(): SessionState {
+  return session.getState();
+}
+
+export function subscribeSession(listener: (state: SessionState) => void): () => void {
+  return session.subscribe(listener);
+}
 
 /** Mirrors api/src/server.ts's serializeCommitment — every bigint on the
  * chain type comes back as a string over HTTP, since JSON can't carry
@@ -73,7 +124,7 @@ export interface CommitmentSummary {
 // `/transactions/submit` (re-sends a possibly in-flight transaction) and the
 // propose/sign calls (can race themselves) are never retried.
 async function get<T>(path: string): Promise<T> {
-  const res = await withRetry(() => fetch(`${API_URL}${path}`));
+  const res = await withRetry(() => session.authorizedFetch(`${API_URL}${path}`));
   if (!res.ok) {
     const body = await res.text();
     throw new Error(`${path} -> ${res.status}: ${body}`);
@@ -83,12 +134,25 @@ async function get<T>(path: string): Promise<T> {
 
 async function post<T>(path: string, body: unknown, opts: { retry?: boolean } = {}): Promise<T> {
   const send = () =>
-    fetch(`${API_URL}${path}`, {
+    session.authorizedFetch(`${API_URL}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
   const res = opts.retry ? await withRetry(send) : await send();
+  if (!res.ok) {
+    const responseBody = await res.text();
+    throw new Error(`${path} -> ${res.status}: ${responseBody}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+async function del<T>(path: string, body: unknown): Promise<T> {
+  const res = await session.authorizedFetch(`${API_URL}${path}`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
   if (!res.ok) {
     const responseBody = await res.text();
     throw new Error(`${path} -> ${res.status}: ${responseBody}`);
@@ -154,6 +218,28 @@ export function checkExposure(input: {
   amount: string;
 }): Promise<{ breaches: ExposureBreach[]; blocked: boolean }> {
   return post<{ breaches: ExposureBreach[]; blocked: boolean }>("/exposure-limits/check", input);
+}
+
+/** Mirrors api/src/db/capacity.ts's CooperativeCapacityStatus (#537). */
+export interface CooperativeCapacityStatus {
+  cooperativeAddress: string;
+  capacityQuantity: string | null;
+  committedQuantity: string;
+  pendingQuantity: string;
+  projectedQuantity: string;
+  activeCommitments: number;
+  utilizationBps: number | null;
+  nearCapacity: boolean;
+  exceedsCapacity: boolean;
+}
+
+/** Checks how close a cooperative is to its declared capacity before the buyer signs (#537). */
+export function getCooperativeCapacity(
+  address: string,
+  pendingQuantity?: string,
+): Promise<CooperativeCapacityStatus> {
+  const qs = pendingQuantity ? `?pendingQuantity=${encodeURIComponent(pendingQuantity)}` : "";
+  return get<CooperativeCapacityStatus>(`/cooperatives/${encodeURIComponent(address)}/capacity${qs}`);
 }
 
 /** Records a commitment's amount toward future exposure checks, once its initialize transaction has actually been submitted. */
@@ -513,4 +599,95 @@ export function consentRung2(
     signerPublicKey,
     role,
   });
+}
+
+// ---- Over-delivery offers (issue #621) ----
+
+export type OverDeliveryOfferStatus = "pending" | "accepted" | "declined" | "expired";
+
+export interface OverDeliveryOffer {
+  id: string;
+  contract_id: string;
+  quantity: number;
+  unit_price: string;
+  total_amount: string;
+  offered_at: string;
+  expires_at: string;
+  status: OverDeliveryOfferStatus;
+}
+
+export function getOverDeliveryOffer(contractId: string): Promise<{ offer: OverDeliveryOffer | null }> {
+  return get<{ offer: OverDeliveryOffer | null }>(
+    `/commitments/${encodeURIComponent(contractId)}/over-delivery-offer`,
+  );
+}
+
+export function acceptOverDeliveryOffer(
+  contractId: string,
+  offerId: string,
+  buyerPublicKey: string,
+): Promise<{ xdr: string; offer: OverDeliveryOffer }> {
+  return post<{ xdr: string; offer: OverDeliveryOffer }>(
+    `/commitments/${encodeURIComponent(contractId)}/over-delivery-offer/${encodeURIComponent(offerId)}/accept`,
+    { buyerPublicKey, sourcePublicKey: buyerPublicKey },
+  );
+}
+
+export function declineOverDeliveryOffer(
+  contractId: string,
+  offerId: string,
+  buyerPublicKey: string,
+): Promise<{ offer: OverDeliveryOffer }> {
+  return post<{ offer: OverDeliveryOffer }>(
+    `/commitments/${encodeURIComponent(contractId)}/over-delivery-offer/${encodeURIComponent(offerId)}/decline`,
+    { buyerPublicKey },
+  );
+}
+
+// ---- Web Push subscriptions and preferences (issue #624) ----
+
+export const PUSH_EVENTS = [
+  "delivery_confirmed",
+  "settlement_complete",
+  "advance_released",
+  "dispute_flagged",
+  "dispute_resolved",
+  "over_delivery_offer",
+] as const;
+export type PushEvent = (typeof PUSH_EVENTS)[number];
+export type PushPreferences = Record<PushEvent, boolean>;
+
+export function getPushPublicKey(): Promise<{ publicKey: string | null }> {
+  return get<{ publicKey: string | null }>("/push/public-key");
+}
+
+export function savePushSubscription(
+  party: string,
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+): Promise<{ ok: boolean }> {
+  return post<{ ok: boolean }>("/push/subscriptions", { party, subscription });
+}
+
+export function removePushSubscription(party: string, endpoint: string): Promise<{ ok: boolean; removed: boolean }> {
+  return del<{ ok: boolean; removed: boolean }>("/push/subscriptions", { party, endpoint });
+}
+
+export function getPushPreferences(party: string): Promise<{ preferences: PushPreferences }> {
+  return get<{ preferences: PushPreferences }>(`/push/preferences?party=${encodeURIComponent(party)}`);
+}
+
+export async function updatePushPreferences(
+  party: string,
+  preferences: Partial<PushPreferences>,
+): Promise<{ preferences: PushPreferences }> {
+  const res = await session.authorizedFetch(`${API_URL}/push/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ party, preferences }),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`/push/preferences -> ${res.status}: ${body}`);
+  }
+  return res.json() as Promise<{ preferences: PushPreferences }>;
 }

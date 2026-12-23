@@ -16,6 +16,17 @@ import { checkExposure } from "../api";
 // before. Tests that do care override with mockResolvedValueOnce.
 vi.mock("../api", () => ({
   checkExposure: vi.fn().mockResolvedValue({ breaches: [], blocked: false }),
+  getCooperativeCapacity: vi.fn().mockResolvedValue({
+    cooperativeAddress: "GCOOPADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    capacityQuantity: null,
+    committedQuantity: "0",
+    pendingQuantity: "0",
+    projectedQuantity: "0",
+    activeCommitments: 0,
+    utilizationBps: null,
+    nearCapacity: false,
+    exceedsCapacity: false,
+  }),
 }));
 
 const validFields: CreateCommitmentFields = {
@@ -185,6 +196,39 @@ describe("validateCreateCommitmentFields", () => {
 });
 
 describe("CreateCommitmentForm", { timeout: 20_000 }, () => {
+  it("#537: warns the buyer when the cooperative is near its declared capacity", async () => {
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    const validCoop = `G${"A".repeat(55)}`;
+    const capacityFn = vi.fn().mockResolvedValue({
+      cooperativeAddress: validCoop,
+      capacityQuantity: "1000",
+      committedQuantity: "750",
+      pendingQuantity: "100",
+      projectedQuantity: "850",
+      activeCommitments: 2,
+      utilizationBps: 8500,
+      nearCapacity: true,
+      exceedsCapacity: false,
+    });
+    render(
+      <CreateCommitmentForm
+        onSubmit={onSubmit}
+        submitting={false}
+        submitError={null}
+        checkExposureFn={vi.fn().mockResolvedValue({ breaches: [], blocked: false })}
+        getCooperativeCapacityFn={capacityFn}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Cooperative address"), validCoop);
+    await user.type(screen.getByLabelText(/Contracted quantity/), "100");
+
+    const banner = await screen.findByText(/Cooperative .* is near its declared capacity/, {}, { timeout: 3000 });
+    expect(banner).toBeInTheDocument();
+    expect(capacityFn).toHaveBeenCalledWith(validCoop, "100");
+  });
+
   it("does not call onSubmit when validation fails, and shows the error", async () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();

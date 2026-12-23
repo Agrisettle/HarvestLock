@@ -4,6 +4,7 @@ import { buildSetAllocationTx, getAllocationLedger, submitTx } from "../api";
 import { useI18n } from "../i18n";
 import { signTransactionXdr } from "../wallet";
 import type { AvailableActions } from "../availableActions";
+import { AllocationPreviewSection } from "./AllocationPreviewSection";
 
 interface MemberRow {
   phoneNumber: string;
@@ -32,11 +33,12 @@ function emptyRow(): MemberRow {
  * exists; only the *form* to create one is cooperative-and-pre-lock gated.
  */
 export function AllocationLedgerSection({
+  commitment,
   contractId,
   walletAddress,
   actions,
 }: {
-  /** Kept so callers pass the same props as the other sections; what the wallet may do comes from `actions`. */
+  /** Also used by AllocationPreviewSection (#565) for total_amount/settlement_bps; optional since not every caller has it loaded yet. */
   commitment?: CommitmentDetailType;
   contractId: string;
   walletAddress: string | null;
@@ -251,6 +253,21 @@ export function AllocationLedgerSection({
           <button type="button" className="action-button secondary" onClick={addRow}>
             {t("allocation.addMember")}
           </button>
+          {commitment && (
+            <AllocationPreviewSection
+              totalAmount={commitment.total_amount}
+              currentSettlementBps={commitment.settlement_bps}
+              draftMembers={rows.map((r) => ({
+                // The preview has no access to a real member hash until
+                // set_allocation is actually signed and submitted (the
+                // hash is derived on-chain from phone + salt) -- the row
+                // index is a stable-enough key for a form that hasn't
+                // been submitted yet.
+                memberHash: r.phoneNumber.trim().length > 0 ? `draft-${rows.indexOf(r)}` : "",
+                shareBps: Number(r.shareBps),
+              }))}
+            />
+          )}
           <button className="action-button" type="submit" disabled={busy}>
             {busy ? t("allocation.recording") : t("allocation.record")}
           </button>

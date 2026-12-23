@@ -6,6 +6,11 @@ import { reconcileCommitment } from "../payouts/reconcile.js";
 import { adapterFor, sdpModeFromEnv } from "../payouts/sdp.js";
 import { anchor, erase } from "../maintenance.js";
 import { runVoucherLifecycle } from "../db/vouchers.js";
+import { deliverDueWebhooks } from "../webhooks/webhooks.js";
+import { sweepDeadlines } from "../deadlines.js";
+import { emailProviderFromEnv } from "../email/provider.js";
+import { indexAllCachedContracts } from "../events/indexer.js";
+import { getCommitment } from "../stellar/client.js";
 import { pruneSucceeded, type Schedule } from "./queue.js";
 import type { JobHandler } from "./worker.js";
 
@@ -69,6 +74,39 @@ export async function voucherLifecycleRun(log: Log = console.log): Promise<void>
   );
 }
 
+/** Drains due signed-webhook deliveries (#542): retries with backoff, dead-letters exhausted rows. */
+export async function webhooksDeliver(log: Log = console.log): Promise<void> {
+  const r = await deliverDueWebhooks({});
+  log(`webhooks.deliver: delivered=${r.delivered} retrying=${r.retrying} dead=${r.dead}`);
+}
+
+/**
+ * Deadline reminders (#544): recompute every active commitment's
+ * schedule from a live read, then send everything due (SMS + email).
+ * The email/SMS gateways resolve from env here — the worker is the
+ * process that sends — with the same fail-loudly boot rule as SMS.
+ */
+export async function deadlinesSweep(log: Log = console.log): Promise<void> {
+  const r = await sweepDeadlines({
+    fetchCommitment: getCommitment,
+    sms: smsProviderFromEnv(),
+    email: emailProviderFromEnv(),
+    log,
+  });
+  log(
+    `deadlines.sweep: contracts=${r.contracts} unreadable=${r.unreadable} created=${r.created} ` +
+      `superseded=${r.superseded} sent=${r.dispatch.sent} retrying=${r.dispatch.retrying} failed=${r.dispatch.failed} skipped=${r.dispatch.skipped}`,
+  );
+}
+
+/** Pulls RPC events for every cached commitment into the event log (#541/#543). */
+export async function eventsIndex(log: Log = console.log): Promise<void> {
+  const results = await indexAllCachedContracts({
+    onProgress: (r) => log(`events.index ${r.contractId}: fetched=${r.fetched} inserted=${r.inserted}${r.truncated ? " (truncated)" : ""}`),
+  });
+  log(`events.index: ${results.length} commitment(s)`);
+}
+
 export const JOB_HANDLERS: Record<string, JobHandler> = {
   "vouchers.expire": () => voucherLifecycleRun(),
   "payouts.run": () => payoutsRun(),
@@ -79,6 +117,9 @@ export const JOB_HANDLERS: Record<string, JobHandler> = {
   "jobs.prune": async () => {
     await pruneSucceeded(14);
   },
+  "webhooks.deliver": () => webhooksDeliver(),
+  "deadlines.sweep": () => deadlinesSweep(),
+  "events.index": () => eventsIndex(),
 };
 
 const MINUTE = 60_000;
@@ -94,6 +135,13 @@ export function schedulesFromEnv(env: NodeJS.ProcessEnv = process.env): Schedule
     { name: "jobs.prune", everyMs: DAY },
     // #529: nightly voucher reminder + expiry/credit-back run.
     { name: "vouchers.expire", everyMs: DAY },
+    // #542/#544/#541 surfaces: webhook retries are time-sensitive
+    // (backoff floors at 30s), deadline dispatch should land close
+    // to its send_at, and the indexer pull keeps SSE histories
+    // complete for RPC-only transitions nobody observed via the API.
+    { name: "webhooks.deliver", everyMs: MINUTE },
+    { name: "deadlines.sweep", everyMs: 5 * MINUTE },
+    { name: "events.index", everyMs: 5 * MINUTE },
   ];
   if ((env.SDP_MODE || "off") !== "off") {
     schedules.push({ name: "payouts.run", everyMs: Number(env.PAYOUTS_EVERY_MINUTES ?? 5) * MINUTE });

@@ -23,7 +23,7 @@ export function verify(rows: (Event & {hash: string})[], anchors: {event_id:stri
   }
   return heads.size ? {valid:false, firstBreak:heads.keys().next().value} : {valid:true, head:previous};
 }
-async function append(event: Omit<Event,"id"|"previous_hash">) {
+export async function appendAuditEvent(event: Omit<Event,"id"|"previous_hash">) {
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
@@ -46,7 +46,7 @@ export function installAudit(app: FastifyInstance) {
     if (!["POST","PUT","PATCH","DELETE"].includes(req.method)) return;
     const id = (req.params as {contractId?:string} | undefined)?.contractId;
     try {
-      await append({
+      await appendAuditEvent({
         actor:token(identity(req)), route:req.method+" "+(req.routeOptions.url ?? "unmatched"),
         contract:id && StrKey.isValidContract(id) ? id : null,
         request_hash:token(JSON.stringify([req.method,req.url,req.body])),

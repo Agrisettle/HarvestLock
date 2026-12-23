@@ -55,5 +55,6 @@ export default defineConfig({
     { name: "buyer-app", testMatch: /buyer-app\.spec\.ts/, use: { baseURL: APP_ORIGINS["buyer-app"] } },
     { name: "coop-pwa", testMatch: /coop-pwa\.spec\.ts/, use: { baseURL: APP_ORIGINS["coop-pwa"] } },
     { name: "warehouse-app", testMatch: /warehouse-app\.spec\.ts/, use: { baseURL: APP_ORIGINS["warehouse-app"] } },
+    { name: "full-lifecycle", testMatch: /full-lifecycle\.spec\.ts/, use: { baseURL: APP_ORIGINS["buyer-app"] } },
   ],
 });

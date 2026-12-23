@@ -7,11 +7,21 @@ import {
   buildTx,
   buildConfirmDeliveryTx,
   submitTx,
+  configureApiSession,
+  startSession,
+  signOutSession,
+  getSessionState,
+  subscribeSession,
+  type SessionState,
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
   type Lot,
 } from "./api";
-import { connectWallet, signTransactionXdr } from "./wallet";
+import { connectWallet, signMessage, signTransactionXdr } from "./wallet";
+import {
+  setOfflineIdentity as setIntakeOfflineIdentity,
+  clearPendingIntakesForIdentity,
+} from "./offlineIntake";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
 import { IntakePanel } from "./components/IntakePanel";
@@ -19,11 +29,35 @@ import { LotTicketPanel } from "./components/LotTicketPanel";
 import { ScannerPage } from "./components/ScannerPage";
 import { SupplierRedemptionSection } from "./components/SupplierRedemptionSection";
 import { VoucherMetricsChart } from "./components/VoucherMetricsChart";
+import { PushNotificationsToggle } from "./components/PushNotificationsToggle";
+import { CertificateVerifyPage } from "./components/CertificateVerifyPage";
 import { parseLotIdFromScan } from "./scanner";
 
-type View = "commitments" | "intake" | "scan" | "lot" | "metrics";
+// Issue #508: challenge signing uses the connected wallet's SEP-53 message signer;
+// sign-out also clears queued offline intakes tied to that wallet identity.
+configureApiSession({
+  signChallenge: (challenge, address) => signMessage(challenge, address),
+  setOfflineIdentity: setIntakeOfflineIdentity,
+  clearOfflineActions: clearPendingIntakesForIdentity,
+});
 
-function viewFromHash(hash: string): { view: View; lotId: string | null } {
+type View = "commitments" | "intake" | "scan" | "lot" | "verify" | "metrics";
+
+interface RouteState {
+  view: View;
+  lotId: string | null;
+  certificateId?: string | null;
+}
+
+function viewFromHash(hash: string): RouteState {
+  // Certificate verification links (#538): #/verify or #/verify/<certificateId>.
+  const path = hash.replace(/^#\/?/, "");
+  if (path === "verify" || path.startsWith("verify/") || path.startsWith("verify?")) {
+    const certificateId = path.startsWith("verify/")
+      ? decodeURIComponent(path.slice(7).split("?")[0] ?? "")
+      : null;
+    return { view: "verify", lotId: null, certificateId };
+  }
   const lotId = parseLotIdFromScan(hash);
   if (lotId) return { view: "lot", lotId };
   if (/^#\/?scan\b/i.test(hash)) return { view: "scan", lotId: null };
@@ -52,6 +86,26 @@ export default function App() {
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [supplierId, setSupplierId] = useState("");
+  const [sessionState, setSessionState] = useState<SessionState>(() => getSessionState());
+  const [sessionError, setSessionError] = useState<string | null>(null);
+
+  useEffect(() => subscribeSession(setSessionState), []);
+
+  const handleSignIn = useCallback(async () => {
+    if (!walletAddress) return;
+    setSessionError(null);
+    try {
+      await startSession(walletAddress);
+    } catch (err) {
+      setSessionError(err instanceof Error ? err.message : String(err));
+    }
+  }, [walletAddress]);
+
+  const handleSignOut = useCallback(async () => {
+    setSessionError(null);
+    await signOutSession();
+    setWalletAddress(null);
+  }, []);
 
   const [scannedLot, setScannedLot] = useState<Lot | null>(null);
   const [scannedLotError, setScannedLotError] = useState<string | null>(null);
@@ -189,7 +243,19 @@ export default function App() {
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <span className="tag">attestations · testnet</span>
           {walletAddress ? (
-            <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+            <>
+              <span className="wallet-address">{walletAddress.slice(0, 4)}…{walletAddress.slice(-4)}</span>
+              <PushNotificationsToggle party={walletAddress} />
+              {sessionState.status === "authenticated" ? (
+                <button type="button" className="wallet-button" onClick={() => void handleSignOut()}>
+                  Sign out
+                </button>
+              ) : (
+                <button type="button" className="wallet-button" onClick={() => void handleSignIn()}>
+                  Sign in
+                </button>
+              )}
+            </>
           ) : (
             <button className="wallet-button" onClick={handleConnectWallet}>
               Connect wallet
@@ -207,31 +273,26 @@ export default function App() {
         <button type="button" onClick={() => navigate("scan")} aria-current={route.view === "scan" ? "page" : undefined}>
           Scan ticket
         </button>
+        <button type="button" onClick={() => navigate("verify")} aria-current={route.view === "verify" ? "page" : undefined}>
+          Verify certificate
+        </button>
         <button type="button" onClick={() => navigate("metrics")} aria-current={route.view === "metrics" ? "page" : undefined}>
           Voucher metrics
         </button>
       </nav>
 
       <main id="main-content" tabIndex={-1}>
+        {sessionState.status === "expired" && (
+          <div className="error-banner" role="alert">
+            Your session expired. Your unsent form values are kept.{" "}
+            <button type="button" onClick={() => void handleSignIn()}>Sign in again</button>
+          </div>
+        )}
+        {sessionError && <div className="error-banner" role="alert">{sessionError}</div>}
         {route.view === "intake" && <IntakePanel />}
+
         {route.view === "scan" && <ScannerPage onOpenLot={openLot} />}
         {route.view === "metrics" && <VoucherMetricsChart />}
-
-        <form
-          className="lookup"
-          onSubmit={(event) => event.preventDefault()}
-        >
-          <label htmlFor="supplier-id">Supplier ID</label>
-          <input
-            id="supplier-id"
-            value={supplierId}
-            onChange={(event) => setSupplierId(event.target.value)}
-            placeholder="Supplier UUID"
-          />
-        </form>
-        {supplierId && (
-          <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
-        )}
 
         {route.view === "lot" && (
           <section>
@@ -242,10 +303,26 @@ export default function App() {
             )}
           </section>
         )}
+        {route.view === "verify" && (
+          <CertificateVerifyPage initialCertificateId={route.certificateId ?? ""} />
+        )}
 
         {route.view === "commitments" && (
           <>
             {walletError && <div className="error-banner" role="alert">{walletError}</div>}
+
+            <form className="lookup" onSubmit={(event) => event.preventDefault()}>
+              <label htmlFor="supplier-id">Supplier ID</label>
+              <input
+                id="supplier-id"
+                value={supplierId}
+                onChange={(event) => setSupplierId(event.target.value)}
+                placeholder="Supplier UUID"
+              />
+            </form>
+            {supplierId && (
+              <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
+            )}
 
             <form
               className="lookup"
@@ -268,6 +345,18 @@ export default function App() {
                 Look up
               </button>
             </form>
+            <form className="lookup" onSubmit={(event) => event.preventDefault()}>
+              <label htmlFor="supplier-id">Supplier ID</label>
+              <input
+                id="supplier-id"
+                value={supplierId}
+                onChange={(event) => setSupplierId(event.target.value)}
+                placeholder="Supplier UUID"
+              />
+            </form>
+            {supplierId && (
+              <SupplierRedemptionSection supplierId={supplierId} walletAddress={walletAddress} />
+            )}
 
             {selectedId && (
               <section>

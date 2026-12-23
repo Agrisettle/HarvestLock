@@ -131,7 +131,7 @@
                 "initialize"
               ]
             },
-            "description": "Builds unsigned `initialize` XDR; the buyer signs it. Window bounds: `claimWindowSecs` 1 h–90 d, `remainderWindowSecs` 1 h–30 d, `deliveryWindowSecs` 1 d–365 d. `oracleConfig` is optional: omit it or pass `null` for a plain deal. Saves `unsignedXdr`.",
+            "description": "Builds unsigned `initialize` XDR; the buyer signs it. Window bounds: `claimWindowSecs` 1 h\u201390 d, `remainderWindowSecs` 1 h\u201330 d, `deliveryWindowSecs` 1 d\u2013365 d. `oracleConfig` is optional: omit it or pass `null` for a plain deal. Saves `unsignedXdr`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"buyer\": \"{{buyer}}\",\n  \"cooperative\": \"{{cooperative}}\",\n  \"warehouseOperator\": \"{{warehouse}}\",\n  \"token\": \"{{token}}\",\n  \"totalAmount\": \"1000000000\",\n  \"advance1Bps\": 1500,\n  \"advance2Bps\": 2000,\n  \"claimWindowSecs\": \"86400\",\n  \"remainderWindowSecs\": \"604800\",\n  \"deliveryWindowSecs\": \"10368000\",\n  \"contractedQuantity\": 1000,\n  \"gradePriceBps\": [\n    10000\n  ],\n  \"oracleConfig\": null,\n  \"sourcePublicKey\": \"{{buyer}}\"\n}",
@@ -942,7 +942,7 @@
                 "confirm-delivery"
               ]
             },
-            "description": "Builds unsigned `confirm_delivery` XDR (PRD §7 shortfall/grade adjustment). Warehouse operator signs.",
+            "description": "Builds unsigned `confirm_delivery` XDR (PRD \u00a77 shortfall/grade adjustment). Warehouse operator signs.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"deliveredQuantity\": 1000,\n  \"gradeIndex\": 0,\n  \"sourcePublicKey\": \"{{warehouse}}\"\n}",
@@ -1065,7 +1065,7 @@
     },
     {
       "name": "Staged multi-party signing",
-      "description": "Propose → each pending party signs its own auth entry (`signAuthEntry`, not `signTransaction`) → the proposer signs `ready_xdr` and submits it through `/transactions/submit` with `completeProposalId`. Poll the GET routes about every 10 seconds while waiting.",
+      "description": "Propose \u2192 each pending party signs its own auth entry (`signAuthEntry`, not `signTransaction`) \u2192 the proposer signs `ready_xdr` and submits it through `/transactions/submit` with `completeProposalId`. Poll the GET routes about every 10 seconds while waiting.",
       "item": [
         {
           "name": "Propose cancel",
@@ -1441,7 +1441,7 @@
     },
     {
       "name": "Oracle",
-      "description": "PRD §16.3 oracle staleness bound.",
+      "description": "PRD \u00a716.3 oracle staleness bound.",
       "item": [
         {
           "name": "Get oracle config",
@@ -1510,7 +1510,7 @@
     },
     {
       "name": "Buyer KYB",
-      "description": "Buyer onboarding via anchor verification (issue #11, src/kyb.ts). Challenge → sign in the buyer's own wallet → verify. Requires KYB_TRUSTED_ANCHORS; gating only applies with KYB_ENFORCEMENT=enforce.",
+      "description": "Buyer onboarding via anchor verification (issue #11, src/kyb.ts). Challenge \u2192 sign in the buyer's own wallet \u2192 verify. Requires KYB_TRUSTED_ANCHORS; gating only applies with KYB_ENFORCEMENT=enforce.",
       "item": [
         {
           "name": "Get KYB config",
@@ -1630,7 +1630,7 @@
     },
     {
       "name": "Submit",
-      "description": "Every write: build XDR → sign it with the party's own key → submit.",
+      "description": "Every write: build XDR \u2192 sign it with the party's own key \u2192 submit.",
       "item": [
         {
           "name": "Submit signed transaction",
@@ -1935,6 +1935,236 @@
       ]
     },
     {
+      "name": "Over-delivery & Web Push",
+      "description": "Surplus delivery offers (issue #621) and Web Push subscriptions/preferences (issue #624).",
+      "item": [
+        {
+          "name": "Create over-delivery offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/over-delivery-offers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "over-delivery-offers"
+              ]
+            },
+            "description": "Creates a first-refusal offer on surplus delivered quantity.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantity\": 50,\n  \"unitPrice\": \"2000\",\n  \"expiresInSecs\": 86400\n}"
+            }
+          }
+        },
+        {
+          "name": "Get over-delivery offer",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/over-delivery-offer",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "over-delivery-offer"
+              ]
+            },
+            "description": "Returns the current offer, or null."
+          }
+        },
+        {
+          "name": "Accept over-delivery offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/over-delivery-offer/{{offerId}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "over-delivery-offer",
+                "{{offerId}}",
+                "accept"
+              ]
+            },
+            "description": "Returns unsigned on-chain top-up XDR for the buyer to sign. Expired offers answer 409.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"buyerPublicKey\": \"{{buyerPublicKey}}\",\n  \"sourcePublicKey\": \"{{buyerPublicKey}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Decline over-delivery offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/commitments/{{contractId}}/over-delivery-offer/{{offerId}}/decline",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "commitments",
+                "{{contractId}}",
+                "over-delivery-offer",
+                "{{offerId}}",
+                "decline"
+              ]
+            },
+            "description": "Declines a pending offer.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"buyerPublicKey\": \"{{buyerPublicKey}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Web Push public key",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/push/public-key",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "push",
+                "public-key"
+              ]
+            },
+            "description": "Returns the VAPID public key, or null when push is not configured."
+          }
+        },
+        {
+          "name": "Subscribe to Web Push",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/push/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "push",
+                "subscriptions"
+              ]
+            },
+            "description": "Stores a browser PushSubscription for a party.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"party\": \"{{party}}\",\n  \"subscription\": {\n    \"endpoint\": \"https://push.example/sub\",\n    \"keys\": {\n      \"p256dh\": \"...\",\n      \"auth\": \"...\"\n    }\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "Unsubscribe from Web Push",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/push/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "push",
+                "subscriptions"
+              ]
+            },
+            "description": "Removes a subscription endpoint for a party.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"party\": \"{{party}}\",\n  \"endpoint\": \"https://push.example/sub\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Web Push preferences",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/push/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "push",
+                "preferences"
+              ]
+            },
+            "description": "Returns the party's notification preferences."
+          }
+        },
+        {
+          "name": "Update Web Push preferences",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/push/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "push",
+                "preferences"
+              ]
+            },
+            "description": "Updates which events send push notifications.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"party\": \"{{party}}\",\n  \"preferences\": {\n    \"dispute_flagged\": false\n  }\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Lots and receipts",
       "description": "Graded lot intake, amendment, confirmation, voiding and receipt registration (#532/#533).",
       "item": [
@@ -1949,11 +2179,12 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/lots",
+              "raw": "{{baseUrl}}/v1/lots",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots"
               ]
             },
@@ -1969,11 +2200,12 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/lots",
+              "raw": "{{baseUrl}}/v1/lots",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots"
               ]
             }
@@ -1985,11 +2217,12 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/lots/{{lotId}}",
+              "raw": "{{baseUrl}}/v1/lots/{{lotId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots",
                 "{{lotId}}"
               ]
@@ -2007,11 +2240,12 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/lots/{{lotId}}",
+              "raw": "{{baseUrl}}/v1/lots/{{lotId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots",
                 "{{lotId}}"
               ]
@@ -2033,11 +2267,12 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/lots/{{lotId}}/amend",
+              "raw": "{{baseUrl}}/v1/lots/{{lotId}}/amend",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots",
                 "{{lotId}}",
                 "amend"
@@ -2060,11 +2295,12 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/lots/{{lotId}}/confirm",
+              "raw": "{{baseUrl}}/v1/lots/{{lotId}}/confirm",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots",
                 "{{lotId}}",
                 "confirm"
@@ -2087,11 +2323,12 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/lots/{{lotId}}/void",
+              "raw": "{{baseUrl}}/v1/lots/{{lotId}}/void",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots",
                 "{{lotId}}",
                 "void"
@@ -2114,11 +2351,12 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/lots/{{lotId}}/tx/register",
+              "raw": "{{baseUrl}}/v1/lots/{{lotId}}/tx/register",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots",
                 "{{lotId}}",
                 "tx",
@@ -2142,11 +2380,12 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/lots/{{lotId}}/chain-events",
+              "raw": "{{baseUrl}}/v1/lots/{{lotId}}/chain-events",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots",
                 "{{lotId}}",
                 "chain-events"
@@ -2164,11 +2403,12 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/lots/{{lotId}}/chain-events",
+              "raw": "{{baseUrl}}/v1/lots/{{lotId}}/chain-events",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "v1",
                 "lots",
                 "{{lotId}}",
                 "chain-events"

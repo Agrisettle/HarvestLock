@@ -10,6 +10,7 @@ import { PublicRulings } from "./PublicRulings";
 import { FxEstimateSection } from "./FxEstimateSection";
 import { Rung2ConsentSection } from "./Rung2ConsentSection";
 import { SettlementExplainer } from "./SettlementExplainer";
+import { OverDeliveryOfferSection } from "./OverDeliveryOfferSection";
 import { AddressChip } from "./AddressChip";
 import { formatDuration, formatTokenAmount } from "../amount";
 
@@ -75,6 +76,7 @@ export function CommitmentDetail({
   onCancelled,
   onReassigned,
   onDisputeChanged,
+  onOverDeliveryUpdated,
 }: {
   commitment: CommitmentDetailType;
   contractId: string;
@@ -85,6 +87,7 @@ export function CommitmentDetail({
   onCancelled: () => void;
   onReassigned: () => void;
   onDisputeChanged: () => void;
+  onOverDeliveryUpdated?: () => void;
 }) {
   const actionsState = useAvailableActions(contractId, walletAddress, commitment);
   const actions = actionsOf(actionsState);
@@ -136,6 +139,12 @@ export function CommitmentDetail({
         onDisputeChanged={onDisputeChanged}
       />
       <PublicRulings contractId={contractId} />
+      <OverDeliveryOfferSection
+        commitment={commitment}
+        contractId={contractId}
+        walletAddress={walletAddress}
+        onUpdated={onOverDeliveryUpdated}
+      />
       <Rung2ConsentSection
         commitment={commitment}
         contractId={contractId}

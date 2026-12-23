@@ -240,10 +240,19 @@ describe("job queue (issue #588)", () => {
   });
 
   it("schedules only the work that is configured", () => {
-    expect(schedulesFromEnv({}).map((s) => s.name)).toEqual(["jobs.prune", "vouchers.expire"]);
+    expect(schedulesFromEnv({}).map((s) => s.name)).toEqual([
+      "jobs.prune",
+      "vouchers.expire",
+      "webhooks.deliver",
+      "deadlines.sweep",
+      "events.index",
+    ]);
     expect(schedulesFromEnv({ SDP_MODE: "sandbox", PAYOUTS_EVERY_MINUTES: "10" })).toEqual([
       { name: "jobs.prune", everyMs: 86_400_000 },
       { name: "vouchers.expire", everyMs: 86_400_000 },
+      { name: "webhooks.deliver", everyMs: 60_000 },
+      { name: "deadlines.sweep", everyMs: 300_000 },
+      { name: "events.index", everyMs: 300_000 },
       { name: "payouts.run", everyMs: 600_000 },
       { name: "payouts.reconcile", everyMs: 86_400_000 },
     ]);

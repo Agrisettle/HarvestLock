@@ -14,6 +14,9 @@ vi.mock("../availableActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../availableActions")>()),
   useAvailableActions: () => actionState.current,
 }));
+// OverDeliveryOfferSection fetches its own offer; it has its own suite, so
+// here it stays out of the way of CommitmentDetail's rendering assertions.
+vi.mock("./OverDeliveryOfferSection", () => ({ OverDeliveryOfferSection: () => null }));
 beforeEach(() => {
   actionState.current = ready([]);
 });

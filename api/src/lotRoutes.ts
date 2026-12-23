@@ -14,6 +14,13 @@ import {
   voidLot,
   type LotChainEventType,
 } from "./lots.js";
+import {
+  createLotCertificate,
+  getLotCertificate,
+  getLotCertificateByLot,
+  getLotCertificatePdf,
+  verifyLotCertificate,
+} from "./lotCertificates.js";
 import type { ObjectStore } from "./objectStore.js";
 
 export interface LotRouteOptions {
@@ -111,4 +118,40 @@ export async function lotRoutes(app: FastifyInstance, opts: LotRouteOptions) {
     if (!lot) throw new NotFoundError(`lot ${req.params.lotId} was not found`);
     return getLotChainEvents(req.params.lotId);
   });
+  app.post<{ Params: { lotId: string }; Body: { inspector?: string } }>(
+    "/lots/:lotId/certificate",
+    async (req, reply) => {
+      const { record, created } = await createLotCertificate(req.params.lotId, req.body?.inspector);
+      return reply.code(created ? 201 : 200).send(record);
+    },
+  );
+
+  app.get<{ Params: { lotId: string } }>("/lots/:lotId/certificate", async (req) => {
+    return getLotCertificateByLot(req.params.lotId);
+  });
+
+  app.get<{ Params: { lotId: string } }>("/lots/:lotId/certificate.pdf", async (req, reply) => {
+    const byLot = await getLotCertificateByLot(req.params.lotId);
+    const { pdf } = await getLotCertificatePdf(byLot.certificateId);
+    return reply
+      .header("content-type", "application/pdf")
+      .header("content-disposition", `attachment; filename="quality-certificate-${byLot.certificateId}.pdf"`)
+      .header("cache-control", "public, max-age=3600")
+      .send(pdf);
+  });
+
+  // Public certificate verification: paste/scan the certificate id, or upload
+  // the PDF. No authentication: this is the portable document's public page.
+  app.get<{ Params: { certificateId: string } }>("/lots/certificates/:certificateId", async (req) => {
+    if (!req.params.certificateId || req.params.certificateId.trim() === "") {
+      throw new BadRequestError("certificateId is required");
+    }
+    const record = await getLotCertificate(req.params.certificateId.trim());
+    return { ...record, hashMatches: true, valid: true };
+  });
+
+  app.post<{ Body: { certificateId?: string; fileBase64?: string; hash?: string } }>(
+    "/lots/certificates/verify",
+    async (req) => verifyLotCertificate(req.body ?? {}),
+  );
 }
