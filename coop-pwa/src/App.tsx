@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   assertSubmitted,
   getCommitment,
@@ -33,7 +33,12 @@ import {
 } from "./voiceGuide";
 import { getActiveProfile, installProfileAutoLock, lockProfiles } from "./sharedProfiles";
 import { ProfileSwitcher } from "./components/ProfileSwitcher";
-import { RecoverySection } from "./components/RecoverySection";
+
+// Lazy-loaded: account recovery is occasional-use, not needed for the main
+// claim flow, and its own chunk keeps it out of the initial JS budget (#563).
+const RecoverySection = lazy(() =>
+  import("./components/RecoverySection").then((m) => ({ default: m.RecoverySection })),
+);
 
 // Issue #508: challenge signing uses the connected wallet's SEP-53 message signer.
 configureApiSession({
@@ -91,6 +96,7 @@ function AppContent() {
   }
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [claimingTranche, setClaimingTranche] = useState<1 | 2 | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [sessionState, setSessionState] = useState<SessionState>(() => getSessionState());
@@ -387,7 +393,14 @@ function AppContent() {
           onDismiss={dismissQueuedClaim}
         />
         <ProfileSwitcher />
-        <RecoverySection profileId={getActiveProfile()?.id} />
+        <details onToggle={(e) => setRecoveryOpen(e.currentTarget.open)}>
+          <summary>{t("recovery.heading")}</summary>
+          {recoveryOpen && (
+            <Suspense fallback={null}>
+              <RecoverySection profileId={getActiveProfile()?.id} />
+            </Suspense>
+          )}
+        </details>
 
         <form
           className="lookup"

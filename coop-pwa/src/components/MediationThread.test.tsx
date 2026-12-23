@@ -86,8 +86,9 @@ describe("MediationThread, coop-pwa (issue #582)", () => {
     expect(await screen.findByText("YO: offer accepted")).toBeInTheDocument();
     expect(screen.getByText(/YO: 92% \/ 8%/)).toBeInTheDocument();
     expect(screen.getByText("(YO accepted)")).toBeInTheDocument();
-    // Untranslated keys fall back to English, key by key.
-    expect(screen.getByRole("heading", { name: "Mediation" })).toBeInTheDocument();
+    // #562: a key with no override still shows the real Yorùbá translation
+    // that yo.json now ships, not an English fallback.
+    expect(screen.getByRole("heading", { name: "Ìjápọ̀pọ̀" })).toBeInTheDocument();
   });
 
   it("makes a resume offer", async () => {
