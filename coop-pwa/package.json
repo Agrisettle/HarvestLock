@@ -12,7 +12,10 @@
     "lhci": "lhci autorun",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "android:sync": "npm run build && cap sync android",
+    "android:apk": "cd android && ./gradlew assembleDebug",
+    "android:release": "npm run android:sync && cd android && ./gradlew bundleRelease assembleRelease"
   },
   "dependencies": {
     "@stellar/freighter-api": "^6.0.2",

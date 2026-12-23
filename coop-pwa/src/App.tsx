@@ -56,6 +56,11 @@ export default function App() {
 function AppContent() {
   const { t } = useI18n();
   useEffect(() => installProfileAutoLock(), []);
+  // Issue #623: inside the Android wrapper, ask the native plugin for periodic
+  // background sync so queued offline actions flush even with no tab open.
+  useEffect(() => {
+    if (isNativeAndroid()) void enableBackgroundSync(15);
+  }, []);
   const [voiceEnabled, setVoiceEnabled] = useState(readVoiceModeEnabled);
   const [iconFirst, setIconFirst] = useState(readIconFirstLayout);
   function toggleVoiceEnabled(enabled: boolean) {
