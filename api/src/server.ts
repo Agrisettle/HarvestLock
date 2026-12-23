@@ -107,9 +107,21 @@ import { createObjectStore, type ObjectStore } from "./objectStore.js";
 import { arbiterRoutes } from "./arbiterRoutes.js";
 import { appealsRoutes } from "./appealsRoutes.js";
 import { profileRoutes } from "./profileRoutes.js";
+import { registerMemberAuthRoutes as memberAuthRoutes } from "./memberAuthRoutes.js";
+import { registerSessionAuthRoutes as sessionAuthRoutes } from "./sessionAuthRoutes.js";
 import { agreementRoutes, type AgreementRouteOptions } from "./agreement/routes.js";
 import { jobRoutes } from "./jobs/routes.js";
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
+import { recoveryRoutes, processRecoveryTimeLocks } from "./recoveryRoutes.js";
+import { currentTraceIds } from "./telemetry.js";
+import {
+  getRungSettings,
+  upsertRungSettings,
+  recordRung2Consent,
+  type TransparencyRung,
+} from "./db/transparencyRungs.js";
+import { parseCsvImport } from "./csvImport.js";
+import { generateSeasonStatement, formatStatementText } from "./statements.js";
 import {
   createProposal,
   findActiveProposal,
@@ -231,7 +243,35 @@ interface SubmitSideEffects {
  * most once per submission (the atomic claim in
  * db/pendingSubmissions.ts covers the GET path).
  */
-async function applySubmitSideEffects(log: FastifyBaseLogger, effects: SubmitSideEffects, txHash?: string): Promise<void> {
+/**
+ * Everything the API does after a fresh chain read of a commitment: the
+ * cache refresh, then the two observation-triggered consequences,
+ * reputation (src/reputation.ts) and member SMS (src/notifications.ts).
+ * The two consequences are independent: an SMS failure must not skip a
+ * reputation strike, and neither may fail the caller's request. GET
+ * /commitments/:id goes through here; submit's refreshContractId path in
+ * applySubmitSideEffects runs the same cache refresh and reputation step
+ * inline, plus voucher tranche issuance.
+ */
+async function observeCommitment(
+  log: FastifyBaseLogger,
+  contractId: string,
+  commitment: Commitment,
+  notifications: NotificationConfig,
+): Promise<void> {
+  const { previousStatus } = await upsertCommitment(contractId, commitment);
+  await applyReputationConsequences(contractId, previousStatus, commitment);
+  await notifyCommitmentObserved(contractId, previousStatus, commitment, notifications, log).catch((err: unknown) => {
+    log.warn({ err }, "failed to record SMS notification events");
+  });
+}
+
+async function applySubmitSideEffects(
+  log: FastifyBaseLogger,
+  effects: SubmitSideEffects,
+  notifications: NotificationConfig,
+  txHash?: string,
+): Promise<void> {
   if (effects.refreshContractId) {
     const refreshContractId = effects.refreshContractId;
     // A read from moments before the submit can still be in the 5 s read
@@ -777,6 +817,38 @@ export async function buildServer(options: BuildServerOptions = {}) {
   });
 
   app.get("/version", async (_req, reply) => reply.send(getBuildInfo()));
+
+  const LEGACY_UNVERSIONED_PREFIXES = [
+    "/commitments",
+    "/transactions",
+    "/allocation-members",
+    "/kyb",
+    "/parties",
+    "/auth",
+    "/member-auth",
+  ];
+  const API_SUNSET_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
+
+  app.addHook("onRequest", async (req, reply) => {
+    const rawUrl = req.url;
+    const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+    if (
+      !pathOnly.startsWith("/v1/") &&
+      pathOnly !== "/v1" &&
+      LEGACY_UNVERSIONED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))
+    ) {
+      const target = `/v1${rawUrl}`;
+      reply
+        .header("Deprecation", "true")
+        .header("Sunset", API_SUNSET_DATE)
+        .header("Link", `<${target}>; rel="successor-version"`)
+        .redirect(target, 308);
+      return reply;
+    }
+  });
+
+  app.register(
+    async (app) => {
 
   app.post<{
     Params: { contractId: string; tranche: string };
@@ -1857,7 +1929,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       return reply.code(202).send({ status: "PENDING", hash: result.hash });
     }
 
-    await applySubmitSideEffects(req.log, req.body, result.hash);
+    await applySubmitSideEffects(req.log, req.body, notifications, result.hash);
     return result;
   });
 
@@ -1871,6 +1943,23 @@ export async function buildServer(options: BuildServerOptions = {}) {
    */
   // Structured mediation before arbitration (issue #582): src/mediationRoutes.ts.
   await app.register(mediationRoutes, { serializeProposal, proposalTtlMs: MULTISIG_PROPOSAL_TTL_MS });
+  // Guardian recovery coordination and time-lock keeper (#514): src/recoveryRoutes.ts.
+  await app.register(recoveryRoutes, {
+    smsProvider: notifications.provider,
+    submitFinalXdr: async (signedXdr: string) => {
+      const result = await submitSignedTransaction(signedXdr);
+      return { hash: result.hash };
+    },
+  });
+  app.post("/admin/recovery/process", async () => ({
+    completed: await processRecoveryTimeLocks({
+      smsProvider: notifications.provider,
+      submitFinalXdr: async (signedXdr: string) => {
+        const result = await submitSignedTransaction(signedXdr);
+        return { hash: result.hash };
+      },
+    }),
+  }));
 
   // Dispute evidence and the shared timeline (issue #579): src/evidenceRoutes.ts.
   const objectStore = options.objectStore ?? createObjectStore();
@@ -1885,6 +1974,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
   await app.register(agreementRoutes, { fetchTerms: options.agreementFetchTerms });
   // Public reputation profiles (#569) and their verifiable-credential export (#571): src/profileRoutes.ts.
   await app.register(profileRoutes);
+  // Phone + OTP member login with SIM-swap safeguards (#507): src/memberAuthRoutes.ts.
+  await app.register(memberAuthRoutes, { smsProvider: notifications.provider });
+  // Wallet challenge -> access/refresh sessions for the three frontends (#508): src/sessionAuthRoutes.ts.
+  await app.register(sessionAuthRoutes);
 
   // Operator monitoring, drought exposure, early warning, metrics, SLA (issues #573, #574, #575, #581).
   await app.register(monitoringRoutes, {});
@@ -1922,7 +2015,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
         allocationMembers: claimed.allocation_members ?? undefined,
         supplierPaymentId: claimed.supplier_payment_id ?? undefined,
         voucherRedemptionIds: claimed.voucher_redemption_ids ?? undefined,
-      }, hash);
+      }, notifications, hash);
     }
     return { status, hash };
   });
@@ -2321,6 +2414,10 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
     return statement;
   });
+
+    },
+    { prefix: "/v1" },
+  );
 
   registerAdminRoutes(app);
 

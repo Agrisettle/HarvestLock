@@ -2,7 +2,7 @@ import { pool } from "./pool.js";
 
 /**
  * Two-person approval before a buyer locks funds (#559) -- see
- * migrations/026_two_person_approval.sql for the schema and why this sits
+ * migrations/028_two_person_approval.sql for the schema and why this sits
  * one step before db/pendingMultisigProposals.ts: that module coordinates
  * collecting on-chain signatures for a transaction that has already been
  * approved to proceed; this module coordinates the business-process

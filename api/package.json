@@ -15,6 +15,7 @@
     "migrate:prod": "node dist/db/migrate.js",
     "load-test": "tsx scripts/load-test.ts",
     "key-recovery-exercise": "tsx scripts/key-recovery-exercise.ts",
+    "recovery-drill": "tsx scripts/recovery-drill.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json"
   },
@@ -33,10 +34,10 @@
     "@opentelemetry/sdk-node": "^0.303.0",
     "@opentelemetry/sdk-trace": "^3.2.0",
     "@opentelemetry/semantic-conventions": "^1.45.0",
-    "@simplewebauthn/server": "^13.3.3",
+    "@simplewebauthn/server": "^14.2.1",
     "@stellar/stellar-sdk": "^17.5.0",
     "dotenv": "^18.0.10",
-    "fastify": "^5.12.9",
+    "fastify": "^5.12.10",
     "intl-messageformat": "^12.2.2",
     "pdf-lib": "^1.17.1",
     "pg": "^8.23.1"
@@ -44,9 +45,12 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "axios": "1.23.0"
   }
 }

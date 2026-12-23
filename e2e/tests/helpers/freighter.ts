@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Keypair, TransactionBuilder, authorizeEntry, inspectAuthEntry, xdr } from "@stellar/stellar-sdk";
 import type { Page } from "@playwright/test";
 import { NETWORK_PASSPHRASE } from "./env";
@@ -63,6 +64,7 @@ interface FreighterRequest {
   messageId?: number;
   transactionXdr?: string;
   entryXdr?: string;
+  blob?: string;
   networkPassphrase?: string;
 }
 
@@ -95,6 +97,17 @@ export async function connectInjectedWallet(page: Page, signer: Keypair): Promis
         const tx = TransactionBuilder.fromXDR(request.transactionXdr, request.networkPassphrase ?? NETWORK_PASSPHRASE);
         tx.sign(signer);
         return { signedTransaction: tx.toXDR(), signerAddress: publicKey };
+      }
+      case "SUBMIT_BLOB": {
+        // Freighter's SEP-53 signMessage goes over SUBMIT_BLOB: the signature
+        // is over SHA-256("Stellar Signed Message:\n" + message), base64.
+        signRequests.push("SUBMIT_BLOB");
+        if (typeof request.blob !== "string") throw new Error("SUBMIT_BLOB without blob");
+        const digest = createHash("sha256")
+          .update(`Stellar Signed Message:\n${request.blob}`, "utf8")
+          .digest();
+        const signedBlob = Buffer.from(signer.sign(digest)).toString("base64");
+        return { signedBlob, signerAddress: publicKey };
       }
       case "SUBMIT_AUTH_ENTRY": {
         signRequests.push("SUBMIT_AUTH_ENTRY");

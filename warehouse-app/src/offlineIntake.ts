@@ -17,6 +17,15 @@ export interface PendingLotIntake {
   queuedAt: number;
   status: "pending" | "conflict";
   conflict?: string;
+  /** Wallet address this item was queued under; used to clear on sign-out (#508). */
+  identity?: string;
+}
+
+let offlineIdentity: string | null = null;
+
+/** Set by the session layer so queued intakes are tagged with the signed-in wallet. */
+export function setOfflineIdentity(identity: string | null): void {
+  offlineIdentity = identity;
 }
 
 export interface SyncResult {
@@ -66,6 +75,7 @@ export async function enqueueLotIntake(
       payload,
       queuedAt: Date.now(),
       status: "pending",
+      ...(offlineIdentity ? { identity: offlineIdentity } : {}),
     };
     const existing = await request<PendingLotIntake | undefined>(db, "readonly", (s) => s.get(payload.idempotencyKey));
     if (existing) return existing;
@@ -81,6 +91,34 @@ export async function listPendingIntakes(): Promise<PendingLotIntake[]> {
   try {
     const all = await request<PendingLotIntake[]>(db, "readonly", (s) => s.getAll());
     return all.sort((a, b) => a.queuedAt - b.queuedAt);
+  } finally {
+    db.close();
+  }
+}
+
+/** Clears queued intakes tied to an identity on sign-out (#508). No identity clears all. */
+export async function clearPendingIntakesForIdentity(identity?: string | null): Promise<number> {
+  const db = await openDb();
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      let removed = 0;
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor) return;
+        const item = cursor.value as PendingLotIntake;
+        if (!identity || item.identity === identity) {
+          cursor.delete();
+          removed += 1;
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(removed);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   } finally {
     db.close();
   }

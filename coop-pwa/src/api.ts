@@ -1,8 +1,67 @@
 import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
-import { OfflineError } from "./offlineQueue";
+import { OfflineError, setOfflineIdentity as setClaimOfflineIdentity } from "./offlineQueue";
+import { clearQueuedClaimsForIdentity } from "./offlineQueue";
+import { setOfflineIdentity as setSignedActionOfflineIdentity, clearQueuedSignedActionsForIdentity } from "./signedActionQueue";
+import { createSessionClient, isSessionExpiredError, SessionExpiredError, type SessionState } from "../../packages/session/src/index";
+
+export { isSessionExpiredError, SessionExpiredError };
+export type { SessionState };
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+
+let challengeSigner: ((challenge: string, address: string) => Promise<string>) | null = null;
+let offlineHooks: {
+  setIdentity?: (identity: string | null) => void;
+  clear?: (identity: string | null) => Promise<unknown> | unknown;
+} = {};
+
+/** Registers the connected wallet's SEP-53 message signer and offline-queue cleanup hooks (#508). */
+export function configureApiSession(opts: {
+  signChallenge: (challenge: string, address: string) => Promise<string>;
+  setOfflineIdentity?: (identity: string | null) => void;
+  clearOfflineActions?: (identity: string | null) => Promise<unknown> | unknown;
+}): void {
+  challengeSigner = opts.signChallenge;
+  offlineHooks = { setIdentity: opts.setOfflineIdentity, clear: opts.clearOfflineActions };
+}
+
+const session = createSessionClient({
+  apiUrl: API_URL,
+  fetchImpl: (input, init) => (init === undefined ? fetch(input) : fetch(input, init)),
+  signChallenge: (challenge, address) => {
+    if (!challengeSigner) throw new Error("Connect a wallet before signing in");
+    return challengeSigner(challenge, address);
+  },
+  onStateChange: (state) => {
+    const identity = state.status === "authenticated" ? state.address : null;
+    offlineHooks.setIdentity?.(identity);
+    // Default tagging for both coop offline queues; a sign-out clears the
+    // items queued under that wallet identity (#508).
+    setClaimOfflineIdentity(identity);
+    setSignedActionOfflineIdentity(identity);
+  },
+  onSignOut: async (identity) => {
+    await Promise.all([clearQueuedClaimsForIdentity(identity), clearQueuedSignedActionsForIdentity(identity)]);
+    await offlineHooks.clear?.(identity);
+  },
+});
+
+export async function startSession(address: string) {
+  return session.authenticate(address);
+}
+
+export function signOutSession(): Promise<void> {
+  return session.signOut();
+}
+
+export function getSessionState(): SessionState {
+  return session.getState();
+}
+
+export function subscribeSession(listener: (state: SessionState) => void): () => void {
+  return session.subscribe(listener);
+}
 
 /** Mirrors api/src/server.ts's serializeCommitment — every bigint on the
  * chain type comes back as a string over HTTP, since JSON can't carry
@@ -127,7 +186,7 @@ async function toApiError(path: string, res: Response): Promise<ApiError> {
 // (and nothing else) in OfflineError is what lets the offline claim queue
 // tell "no network" apart from an unrelated TypeError elsewhere.
 async function request(url: string, init: RequestInit | undefined, retry: boolean): Promise<Response> {
-  const send = () => (init ? fetch(url, init) : fetch(url));
+  const send = () => (init ? session.authorizedFetch(url, init) : session.authorizedFetch(url));
   try {
     return await (retry ? withRetry(send) : send());
   } catch (err) {
@@ -179,6 +238,54 @@ export function listCommitments(
 ): Promise<CommitmentSummary[]> {
   const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   return get<CommitmentSummary[]>(`/commitments?${query}`);
+}
+
+export interface RecoveryGuardian {
+  guardianAddress: string;
+  phoneNumber: string | null;
+}
+
+export interface RecoveryRequest {
+  id: string;
+  cooperativeAddress: string;
+  currentLeadAddress: string;
+  replacementLeadAddress: string | null;
+  requestedByProfile: string | null;
+  quorum: number;
+  timelockUntil: string;
+  status: "pending" | "vetoed" | "ready" | "completed" | "expired";
+  approvalCount: number;
+  vetoCount: number;
+  guardians: RecoveryGuardian[];
+  approvals: Array<{ guardianAddress: string; action: "approve" | "veto"; createdAt: string }>;
+}
+
+export interface StartRecoveryInput {
+  cooperativeAddress: string;
+  currentLeadAddress: string;
+  replacementLeadAddress?: string;
+  requestedByProfile?: string;
+  requesterPhone?: string;
+  guardians: RecoveryGuardian[];
+  quorum: number;
+  timelockSeconds?: number;
+  finalXdr?: string;
+}
+
+export function startRecovery(input: StartRecoveryInput): Promise<RecoveryRequest> {
+  return post<RecoveryRequest>("/recovery-requests", input);
+}
+
+export function getRecoveryStatus(id: string): Promise<RecoveryRequest> {
+  return get<RecoveryRequest>(`/recovery-requests/${encodeURIComponent(id)}`);
+}
+
+export function approveRecovery(id: string, guardianAddress: string, profileId?: string): Promise<RecoveryRequest> {
+  return post<RecoveryRequest>(`/recovery-requests/${encodeURIComponent(id)}/approve`, { guardianAddress, profileId });
+}
+
+export function vetoRecovery(id: string, guardianAddress: string, profileId?: string, reason?: string): Promise<RecoveryRequest> {
+  return post<RecoveryRequest>(`/recovery-requests/${encodeURIComponent(id)}/veto`, { guardianAddress, profileId, reason });
 }
 
 /** Builds unsigned XDR for a no-argument lifecycle method (e.g. `claim_advance_1`). The caller's wallet signs it next. */
@@ -520,12 +627,12 @@ export interface PayoutSession {
   signature: string;
 }
 
-async function payoutRequest<T>(path: string, session: PayoutSession, body?: object): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
+async function payoutRequest<T>(path: string, payoutSession: PayoutSession, body?: object): Promise<T> {
+  const res = await session.authorizedFetch(`${API_URL}${path}`, {
     method: body ? "POST" : "GET",
     headers: {
-      "x-timestamp": session.timestamp,
-      "x-signature": session.signature,
+      "x-timestamp": payoutSession.timestamp,
+      "x-signature": payoutSession.signature,
       ...(body && { "content-type": "application/json" }),
     },
     body: body && JSON.stringify(body),
