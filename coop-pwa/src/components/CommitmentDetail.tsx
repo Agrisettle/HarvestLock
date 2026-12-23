@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { actionsOf, useAvailableActions } from "../availableActions";
 import { StatusBadge } from "./StatusBadge";
@@ -8,11 +8,20 @@ import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
 import { VoucherElectionSection } from "./VoucherElectionSection";
 import { AddressChip } from "./AddressChip";
-import { FxScenarioSection } from "./FxScenarioSection";
-import { SeasonContextSection } from "./SeasonContextSection";
 import { ActionReasons } from "./ActionReasons";
 import { formatTokenAmount } from "../amount";
 import { useI18n, type Translate, type TranslatePlural } from "../i18n";
+
+// Lazy-loaded: these are supplementary context panels, not needed for the
+// primary claim action, and splitting them out of CommitmentDetail's own
+// chunk keeps them out of the initial JS budget (#563) even though
+// CommitmentDetail itself is statically imported from App.tsx.
+const FxScenarioSection = lazy(() =>
+  import("./FxScenarioSection").then((m) => ({ default: m.FxScenarioSection })),
+);
+const SeasonContextSection = lazy(() =>
+  import("./SeasonContextSection").then((m) => ({ default: m.SeasonContextSection })),
+);
 
 function formatDeadline(unixSecs: string, formatter: Intl.DateTimeFormat, t: Translate): string {
   const n = Number(unixSecs);
@@ -192,8 +201,10 @@ export function CommitmentDetail({
         </div>
       </dl>
 
-      <FxScenarioSection commitment={commitment} contractId={contractId} />
-      <SeasonContextSection commitment={commitment} contractId={contractId} />
+      <Suspense fallback={null}>
+        <FxScenarioSection commitment={commitment} contractId={contractId} />
+        <SeasonContextSection commitment={commitment} contractId={contractId} />
+      </Suspense>
 
       {claimError && <div className="error-banner" role="alert">{claimError}</div>}
       <ActionReasons state={actionsState} names={["claim_advance_1", "claim_advance_2", "cancel", "reassign_buyer", "flag_dispute", "set_allocation"]} />
