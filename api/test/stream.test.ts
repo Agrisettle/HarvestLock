@@ -155,7 +155,7 @@ function partyHeaders(signer: Keypair, scope: { kind: "contract"; contractId: st
 
 describe("SSE streams (#541)", () => {
   it("rejects unauthenticated and non-party stream requests", async () => {
-    const url = `${baseUrl}/commitments/${contractId}/stream`;
+    const url = `${baseUrl}/v1/commitments/${contractId}/stream`;
     expect((await fetch(url)).status).toBe(403);
     expect((await fetch(url, { headers: partyHeaders(outsider, { kind: "contract", contractId }) })).status).toBe(403);
     expect((await fetch(url, { headers: { "x-operator-key": "wrong-key-wrong-key-wrong-key-00" } })).status).toBe(403);
@@ -166,7 +166,7 @@ describe("SSE streams (#541)", () => {
   });
 
   it("streams live events to the operator and to a signing party", async () => {
-    const url = `${baseUrl}/commitments/${contractId}/stream`;
+    const url = `${baseUrl}/v1/commitments/${contractId}/stream`;
     const reading = readFrames(url, { "x-operator-key": OPERATOR_KEY }, (f) => statusFrames(f).length >= 1);
     await new Promise((r) => setTimeout(r, 300));
     const recorded = await recordObservedEvent({ contractId, previousStatus: "Draft", commitment: commitment("Locked") });
@@ -180,7 +180,7 @@ describe("SSE streams (#541)", () => {
   });
 
   it("reconnect with Last-Event-ID resumes without missed or duplicated events", async () => {
-    const url = `${baseUrl}/commitments/${contractId}/stream`;
+    const url = `${baseUrl}/v1/commitments/${contractId}/stream`;
     const headers = { "x-operator-key": OPERATOR_KEY };
 
     // First connection: see a live transition, then disconnect.
@@ -216,7 +216,7 @@ describe("SSE streams (#541)", () => {
   });
 
   it("party stream carries only that party's commitments and only for that party", async () => {
-    const url = `${baseUrl}/parties/${buyer.publicKey()}/stream`;
+    const url = `${baseUrl}/v1/parties/${buyer.publicKey()}/stream`;
     // Another party cannot open the buyer's stream.
     expect((await fetch(url, { headers: partyHeaders(cooperative, { kind: "party", address: buyer.publicKey() }) })).status).toBe(403);
 
@@ -234,8 +234,8 @@ describe("SSE streams (#541)", () => {
 
   it("rejects a garbage cursor and a malformed contract id", async () => {
     const headers = { "x-operator-key": OPERATOR_KEY };
-    expect((await fetch(`${baseUrl}/commitments/${contractId}/stream?lastEventId=abc`, { headers })).status).toBe(400);
-    expect((await fetch(`${baseUrl}/commitments/not-a-contract/stream`, { headers })).status).toBe(400);
-    expect((await fetch(`${baseUrl}/parties/not-a-key/stream`, { headers })).status).toBe(400);
+    expect((await fetch(`${baseUrl}/v1/commitments/${contractId}/stream?lastEventId=abc`, { headers })).status).toBe(400);
+    expect((await fetch(`${baseUrl}/v1/commitments/not-a-contract/stream`, { headers })).status).toBe(400);
+    expect((await fetch(`${baseUrl}/v1/parties/not-a-key/stream`, { headers })).status).toBe(400);
   });
 });

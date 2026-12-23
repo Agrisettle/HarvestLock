@@ -67,3 +67,12 @@ jobs:
 
       - name: check bundle-size budget
         run: npm run check:bundle-size
+
+      - name: check initial-load bundle budget (#563)
+        run: npm run check:bundle-budget
+
+      - name: check i18n coverage (#562)
+        run: npm run check:i18n
+
+      - name: Lighthouse CI budget (slow-network/low-CPU profile, #563)
+        run: npm run lhci

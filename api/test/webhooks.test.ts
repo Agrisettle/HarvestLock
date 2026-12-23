@@ -241,12 +241,12 @@ describe("webhook management routes (operator only)", () => {
 
   it("creates a subscription, returns the secret once, and never lists it", async () => {
     const org = `route-org-${Keypair.random().publicKey().slice(0, 8)}`;
-    const noKey = await app.inject({ method: "POST", url: "/webhooks/subscriptions", payload: { organisation: org, url: "https://x.example/h" } });
+    const noKey = await app.inject({ method: "POST", url: "/v1/webhooks/subscriptions", payload: { organisation: org, url: "https://x.example/h" } });
     expect(noKey.statusCode).toBe(403);
 
     const created = await app.inject({
       method: "POST",
-      url: "/webhooks/subscriptions",
+      url: "/v1/webhooks/subscriptions",
       headers: { "x-operator-key": OPERATOR_KEY },
       payload: { organisation: org, url: "https://x.example/h", events: ["status_changed"] },
     });
@@ -257,7 +257,7 @@ describe("webhook management routes (operator only)", () => {
 
     const listed = await app.inject({
       method: "GET",
-      url: `/webhooks/subscriptions?organisation=${org}`,
+      url: `/v1/webhooks/subscriptions?organisation=${org}`,
       headers: { "x-operator-key": OPERATOR_KEY },
     });
     expect(listed.statusCode).toBe(200);
@@ -266,7 +266,7 @@ describe("webhook management routes (operator only)", () => {
 
     const badUrl = await app.inject({
       method: "POST",
-      url: "/webhooks/subscriptions",
+      url: "/v1/webhooks/subscriptions",
       headers: { "x-operator-key": OPERATOR_KEY },
       payload: { organisation: org, url: "ftp://x.example/h" },
     });
@@ -274,7 +274,7 @@ describe("webhook management routes (operator only)", () => {
 
     const removed = await app.inject({
       method: "DELETE",
-      url: `/webhooks/subscriptions/${body.subscription.id}`,
+      url: `/v1/webhooks/subscriptions/${body.subscription.id}`,
       headers: { "x-operator-key": OPERATOR_KEY },
     });
     expect(removed.statusCode).toBe(200);
@@ -284,7 +284,7 @@ describe("webhook management routes (operator only)", () => {
   it("replay route rejects non-dead deliveries and unknown ids", async () => {
     const missing = await app.inject({
       method: "POST",
-      url: "/webhooks/deliveries/00000000-0000-0000-0000-000000000000/replay",
+      url: "/v1/webhooks/deliveries/00000000-0000-0000-0000-000000000000/replay",
       headers: { "x-operator-key": OPERATOR_KEY },
     });
     expect(missing.statusCode).toBe(404);

@@ -1,4 +1,8 @@
 import "@testing-library/jest-dom/vitest";
+// jsdom has no IndexedDB implementation; fake-indexeddb/auto installs an
+// in-memory one before any test file runs, which offlineIntake, the
+// offline redemption queue and the session sign-out test need.
+import "fake-indexeddb/auto";
 import { afterEach } from "vitest";
 import { cleanup } from "@testing-library/react";
 

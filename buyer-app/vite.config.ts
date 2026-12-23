@@ -48,6 +48,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,png,svg}"],
+        // Issue #624: the generated worker imports the Web Push handlers.
+        importScripts: ["push-sw.js"],
         // The app shell chunks stay well under 2 MiB in production builds,
         // but storybook's build reuses this vite config and its manager
         // bundle (sb-manager/globals-runtime.js, ~3.3 MiB) exceeds the

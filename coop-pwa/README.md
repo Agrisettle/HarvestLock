@@ -267,3 +267,7 @@ public claim API, shows the amount, stage and source commitment, and records
 claim route loads about 73 KB gzip in the production build. English, Hausa,
 Yoruba and Igbo copy live in `src/claim/claimI18n.ts`; the non-English drafts
 still need review by a native speaker.
+
+**Android package** (#623): wrapped with Capacitor; see [ANDROID.md](./ANDROID.md).
+The native bridge (`src/native.ts`) adds SMS OTP autofill and periodic
+background sync on Android and is a no-op in the browser.

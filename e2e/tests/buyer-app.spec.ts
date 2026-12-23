@@ -381,3 +381,74 @@ test("#43/#44 approves and finalizes a cooperative-proposed cancellation", async
   expect((await getCommitment(contractId)).status).toBe("Cancelled");
   expect(proposerWallet.signRequests).toEqual(["SUBMIT_TRANSACTION"]);
 });
+
+/**
+ * Issue #508: session expiry mid-flow. Signs in with the connected wallet,
+ * starts filling the create-commitment form, then revokes the session
+ * server-side (the same thing an expired/revoked session looks like to the
+ * app). The next request gets 401, the silent refresh fails, and the app must
+ * show the "session expired" banner without clearing the unsent form values.
+ * "Sign in again" re-authenticates and keeps the form values.
+ */
+test("#508 keeps unsent form state on session expiry mid-flow and recovers on sign-in", async ({ page }) => {
+  const buyer = buyerKeypair();
+  const cooperative = Keypair.random();
+  const warehouse = Keypair.random();
+  await ensureFunded(buyer.publicKey());
+
+  await connectInjectedWallet(page, buyer);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator(".wallet-address")).toContainText(buyer.publicKey().slice(0, 4));
+
+  // Sign in: the API issues an access + refresh token after the wallet signs
+  // the SEP-53 challenge (the stub answers SUBMIT_BLOB).
+  const firstVerify = page.waitForResponse(
+    (res) => res.url() === `${API_URL}/auth/verify` && res.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const tokens = (await (await firstVerify).json()) as { accessToken: string; refreshToken: string };
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+
+  // Start filling the create form so there is unsent state to preserve.
+  await page.getByRole("button", { name: "Create commitment" }).click();
+  await page.getByLabel("Cooperative address").fill(cooperative.publicKey());
+  await page.getByLabel("Warehouse operator address").fill(warehouse.publicKey());
+  await page.getByLabel("Token contract address").fill(NATIVE_TOKEN_CONTRACT);
+  await page.getByLabel("Total amount (stroops)").fill("1000000000");
+  await page.getByLabel("Advance 1 share (basis points)").fill("1500");
+  await page.getByLabel("Advance 2 share (basis points)").fill("2000");
+  await page.getByLabel("Claim window (seconds)").fill("3600");
+  await page.getByLabel("Remainder-payment window (seconds)").fill("3600");
+  await page.getByLabel("Delivery window (seconds)").fill("86400");
+  await page.getByLabel("Contracted quantity").fill("1000");
+  await page.getByLabel("Grade price schedule").fill("10000,9000,7500");
+  await page.getByLabel(/Roles & Responsibilities/).check();
+
+  // Expire the session for real: revoke it at the API so the next app
+  // request gets 401 and its refresh attempt is refused too.
+  const logout = await fetch(`${API_URL}/auth/logout`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${tokens.accessToken}` },
+    body: JSON.stringify({ refreshToken: tokens.refreshToken }),
+  });
+  expect(logout.ok).toBe(true);
+
+  // The submit request hits the dead session -> expired state, and the form
+  // values stay in place.
+  await page.locator("form.create-commitment-form button[type=submit]").click();
+  await expect(
+    page.getByText("Your session expired. Your unsent form values are kept."),
+  ).toBeVisible();
+  await expect(page.getByLabel("Cooperative address")).toHaveValue(cooperative.publicKey());
+
+  // Re-authentication from the banner clears the expired state and still
+  // keeps the form values the member typed before expiry.
+  const secondVerify = page.waitForResponse(
+    (res) => res.url() === `${API_URL}/auth/verify` && res.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await secondVerify;
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByLabel("Cooperative address")).toHaveValue(cooperative.publicKey());
+});

@@ -39,6 +39,15 @@ export interface QueuedSignedAction {
   queuedAt: number;
   status: SignedActionStatus;
   lastError?: string;
+  /** Wallet address this item was queued under; used to clear on sign-out (#508). */
+  identity?: string;
+}
+
+let offlineIdentity: string | null = null;
+
+/** Set by the session layer so queued signed actions are tagged with the signed-in wallet. */
+export function setOfflineIdentity(identity: string | null): void {
+  offlineIdentity = identity;
 }
 
 const DB_NAME = "harvestlock-coop-signed-actions";
@@ -89,6 +98,7 @@ export async function enqueueSignedAction(
           builtAt,
           queuedAt: Date.now(),
           status: "queued",
+          ...(offlineIdentity ? { identity: offlineIdentity } : {}),
         };
         if (existing.result !== undefined) {
           const putReq = store.put({ ...record, id: existing.result });
@@ -154,6 +164,34 @@ export async function markSignedActionExpired(id: number): Promise<void> {
 
 export async function markSignedActionSending(id: number): Promise<void> {
   await updateAction(id, { status: "sending" });
+}
+
+/** Clears queued signed actions tied to an identity on sign-out (#508). No identity clears all. */
+export async function clearQueuedSignedActionsForIdentity(identity?: string | null): Promise<number> {
+  const db = await openDb();
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      let removed = 0;
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor) return;
+        const item = cursor.value as QueuedSignedAction;
+        if (!identity || item.identity === identity) {
+          cursor.delete();
+          removed += 1;
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(removed);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function removeQueuedSignedAction(id: number): Promise<void> {

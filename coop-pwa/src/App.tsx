@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   assertSubmitted,
   getCommitment,
@@ -6,11 +6,17 @@ import {
   buildTx,
   submitTx,
   waitForTransaction,
+  configureApiSession,
+  startSession,
+  signOutSession,
+  getSessionState,
+  subscribeSession,
+  type SessionState,
   type CommitmentDetail as CommitmentDetailType,
   type CommitmentSummary,
 } from "./api";
 import { available, provision, savedAddress } from "./passkey";
-import { connectWallet, signTransactionXdr } from "./wallet";
+import { connectWallet, signMessage, signTransactionXdr } from "./wallet";
 import { CommitmentDetail } from "./components/CommitmentDetail";
 import { CommitmentList } from "./components/CommitmentList";
 import { OfflineQueueBanner } from "./components/OfflineQueueBanner";
@@ -25,6 +31,19 @@ import {
   readIconFirstLayout,
   writeIconFirstLayout,
 } from "./voiceGuide";
+import { getActiveProfile, installProfileAutoLock, lockProfiles } from "./sharedProfiles";
+import { ProfileSwitcher } from "./components/ProfileSwitcher";
+
+// Lazy-loaded: account recovery is occasional-use, not needed for the main
+// claim flow, and its own chunk keeps it out of the initial JS budget (#563).
+const RecoverySection = lazy(() =>
+  import("./components/RecoverySection").then((m) => ({ default: m.RecoverySection })),
+);
+
+// Issue #508: challenge signing uses the connected wallet's SEP-53 message signer.
+configureApiSession({
+  signChallenge: (challenge, address) => signMessage(challenge, address),
+});
 
 export default function App() {
   return (
@@ -36,6 +55,12 @@ export default function App() {
 
 function AppContent() {
   const { t } = useI18n();
+  useEffect(() => installProfileAutoLock(), []);
+  // Issue #623: inside the Android wrapper, ask the native plugin for periodic
+  // background sync so queued offline actions flush even with no tab open.
+  useEffect(() => {
+    if (isNativeAndroid()) void enableBackgroundSync(15);
+  }, []);
   const [voiceEnabled, setVoiceEnabled] = useState(readVoiceModeEnabled);
   const [iconFirst, setIconFirst] = useState(readIconFirstLayout);
   function toggleVoiceEnabled(enabled: boolean) {
@@ -76,8 +101,30 @@ function AppContent() {
   }
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [claimingTranche, setClaimingTranche] = useState<1 | 2 | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [sessionState, setSessionState] = useState<SessionState>(() => getSessionState());
+  const [sessionError, setSessionError] = useState<string | null>(null);
+
+  useEffect(() => subscribeSession(setSessionState), []);
+
+  const handleSignIn = useCallback(async () => {
+    if (!walletAddress) return;
+    setSessionError(null);
+    try {
+      await startSession(walletAddress);
+    } catch (err) {
+      setSessionError(err instanceof Error ? err.message : String(err));
+    }
+  }, [walletAddress]);
+
+  const handleSignOut = useCallback(async () => {
+    setSessionError(null);
+    await signOutSession();
+    lockProfiles();
+    setWalletAddress(null);
+  }, []);
 
   const [queuedClaims, setQueuedClaims] = useState<QueuedClaim[]>([]);
   const [retryingId, setRetryingId] = useState<number | null>(null);
@@ -200,7 +247,7 @@ function AppContent() {
         assertSubmitted(result);
       } catch (err) {
         if (!submitted && isOfflineError(err)) {
-          await enqueueClaim(contractId, tranche);
+          await enqueueClaim(contractId, tranche, getActiveProfile()?.id);
           refreshQueue();
         } else {
           setClaimError(err instanceof Error ? err.message : String(err));
@@ -304,7 +351,18 @@ function AppContent() {
           <LanguagePicker />
           <span className="tag">{t("app.tag")}</span>
           {walletAddress ? (
-            <span className="wallet-address">{`${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`}</span>
+            <>
+              <span className="wallet-address">{`${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`}</span>
+              {sessionState.status === "authenticated" ? (
+                <button type="button" className="wallet-button" onClick={() => void handleSignOut()}>
+                  {t("app.signOut")}
+                </button>
+              ) : (
+                <button type="button" className="wallet-button" onClick={() => void handleSignIn()}>
+                  {t("app.signIn")}
+                </button>
+              )}
+            </>
           ) : (
             <button className="wallet-button" onClick={handleConnectWallet}>
               {t("app.connectWallet")}
@@ -314,6 +372,13 @@ function AppContent() {
       </header>
 
       <main id="main-content" tabIndex={-1}>
+        {sessionState.status === "expired" && (
+          <div className="error-banner" role="alert">
+            {t("app.sessionExpired")}{" "}
+            <button type="button" onClick={() => void handleSignIn()}>{t("app.signInAgain")}</button>
+          </div>
+        )}
+        {sessionError && <div className="error-banner" role="alert">{sessionError}</div>}
         {smartAccount ? (
           <label>{t("app.cooperativeAddress")}
             <input readOnly value={smartAccount} onFocus={e => e.target.select()} />
@@ -332,6 +397,15 @@ function AppContent() {
           onRetry={retryQueuedClaim}
           onDismiss={dismissQueuedClaim}
         />
+        <ProfileSwitcher />
+        <details onToggle={(e) => setRecoveryOpen(e.currentTarget.open)}>
+          <summary>{t("recovery.heading")}</summary>
+          {recoveryOpen && (
+            <Suspense fallback={null}>
+              <RecoverySection profileId={getActiveProfile()?.id} />
+            </Suspense>
+          )}
+        </details>
 
         <form
           className="lookup"

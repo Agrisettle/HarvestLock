@@ -217,3 +217,91 @@ Before any phone is bound or rebound:
   (Draft) for contract-account web auth, nonce and lifetime guidance;
   Stellar's [Complex Account](https://developers.stellar.org/docs/build/smart-contracts/example-contracts/complex-account)
   example for the client-support caveat.
+
+---
+
+## 7. Threat note — phone OTP member sessions (#507)
+
+**Status: implemented for member read-only sessions.** This section records
+the threat model and the controls shipped in `api/src/db/memberAuth.ts`,
+`api/src/memberAuthRoutes.ts`, and migration
+`027_member_auth_and_sessions.sql`. It does not replace the wallet session
+model above; it is the narrow member-login path that #507 asked for.
+
+### The dominant attack: SIM swap
+
+In Nigeria an attacker can port a victim's phone number to a SIM they
+control, receive the OTP, and log in as that member. The design therefore
+assumes SIM swap will sometimes succeed and limits what a phone-verified
+session can do:
+
+- **Read-only scope by default.** A member session carries
+  `scope = member_read`. It can view its own allocations, session status and
+  low-risk actions such as logout. It cannot sign transactions, change
+  allocations, approve payouts or move money. Contract `require_auth()` stays
+  the authority for value-moving writes.
+- **Payout cool-down.** A payout-affecting action is refused (`403`) when
+  either a provider SIM-swap signal was present at OTP time or a phone-number
+  change was recorded within `MEMBER_SIM_SWAP_COOLDOWN_DAYS` (default 7 days,
+  engineering default until a partner specifies a different window). The
+  relevant route (`POST /payouts/claim/:token/choice`) checks this whenever a
+  member bearer session is present.
+- **Provider signal where available.** `SmsProvider.simSwapSignal?` is an
+  optional capability. Termii's public API does not expose a SIM-swap signal
+  today, so the default and Termii providers return no signal rather than
+  pretending the number is safe. A provider that exposes it can return
+  `{ swappedRecently, changedAt }`, which is recorded in
+  `member_phone_changes` and blocks payouts for the cool-down. A failing
+  signal call is treated as "not screened", not as a login failure, so a
+  provider outage cannot lock every member out — but it also cannot silently
+  grant a payout.
+- **Phone-change cool-down.** `recordMemberPhoneChange()` writes a
+  hash-keyed change row. Any change inside the window blocks payouts even
+  after a clean OTP login. A change older than the window stops blocking.
+
+### Brute force, replay and expiry controls
+
+- **Hashed OTP at rest.** The 6-digit code exists in plaintext only in the
+  one outgoing SMS. The database stores `HMAC-SHA256(fresh salt, code)` and
+  never the code. A test asserts no plaintext code or phone appears in the
+  challenge row.
+- **Short expiry.** OTPs expire after `MEMBER_OTP_TTL_SECS` (default 300 s).
+  Expired challenges are refused even with the right code.
+- **Attempt cap.** Each challenge allows `MEMBER_OTP_MAX_ATTEMPTS` (default
+  5) guesses. After the cap the challenge answers `429` and the correct code
+  is refused too; a new OTP is required.
+- **Single-use replay protection.** Successful verification atomically
+  stamps `consumed_at` under a row lock. Replaying the same challenge/code
+  returns `401` ("already been used").
+- **Rate limits.** Per-phone request limits are enforced in Postgres
+  (`MEMBER_OTP_RESEND_COOLDOWN_SECS` default 60 s and
+  `MEMBER_OTP_MAX_PER_WINDOW` default 5 per `MEMBER_OTP_WINDOW_SECS` default
+  15 min) so they hold across multiple API instances and in tests. Routes also
+  carry the Fastify rate-limit config where the global limiter is enabled.
+
+### PII and erasure
+
+- The auth tables store no raw phone number: `phone_hash` is
+  `HMAC-SHA256(MEMBER_AUTH_PEPPER, normalized digits)`. Set
+  `MEMBER_AUTH_PEPPER` in every real deployment; the development fallback is
+  for local/test only.
+- OTP codes, salts, session tokens and challenge nonces are stored hashed or
+  are non-PII random values.
+- Existing NDPA s.34 erasure (`DELETE /allocation-members/:memberHash`) still
+  nulls the `allocation_members.phone_number`. Auth rows carry only opaque
+  `member_ids`/hashes and short expiry, so they do not resurrect the erased
+  number.
+
+### Residual risk
+
+- Without a licensed SIM-swap signal provider, the cool-down relies on a
+  recorded phone change; a first-time swap on a number that was never changed
+  in this system is not detectable from the SMS gateway alone. Keep member
+  sessions read-only and do not add payout authority to them until a real
+  signal/partner path is contracted.
+- Shared handsets mean an OTP proves possession of the handset at that
+  moment, not exclusive ownership. This is why member sessions remain
+  read-only and why the session TTL is short (`MEMBER_SESSION_TTL_SECS`,
+  default 15 minutes).
+- Member auth does not replace the challenge -> short-lived wallet JWT model
+  in §3; it is the phone-only fallback for members who do not hold wallets.

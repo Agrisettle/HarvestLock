@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { PoolClient } from "pg";
-import { pool } from "../db/pool.js";
+import { pool, onBeforePoolEnd } from "../db/pool.js";
 import type { Commitment } from "../stellar/client.js";
 
 /**
@@ -188,6 +188,9 @@ export async function closeEventNotifier(): Promise<void> {
     client.release(true);
   }
 }
+
+// Release the LISTEN client whenever the pool is ended, by any caller.
+onBeforePoolEnd(closeEventNotifier);
 
 async function handleNotification(payload: string): Promise<void> {
   let parsed: { id?: unknown };

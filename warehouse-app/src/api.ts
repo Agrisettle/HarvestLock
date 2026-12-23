@@ -1,8 +1,62 @@
 import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
-import { OfflineRedemptionError } from "./offlineRedemptionQueue";
+import { OfflineRedemptionError, setOfflineIdentity as setRedemptionOfflineIdentity, clearQueuedRedemptionsForIdentity } from "./offlineRedemptionQueue";
+import { createSessionClient, isSessionExpiredError, SessionExpiredError, type SessionState } from "../../packages/session/src/index";
+
+export { isSessionExpiredError, SessionExpiredError };
+export type { SessionState };
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+
+let challengeSigner: ((challenge: string, address: string) => Promise<string>) | null = null;
+let offlineHooks: {
+  setIdentity?: (identity: string | null) => void;
+  clear?: (identity: string | null) => Promise<unknown> | unknown;
+} = {};
+
+/** Registers the connected wallet's SEP-53 message signer and offline-queue cleanup hooks (#508). */
+export function configureApiSession(opts: {
+  signChallenge: (challenge: string, address: string) => Promise<string>;
+  setOfflineIdentity?: (identity: string | null) => void;
+  clearOfflineActions?: (identity: string | null) => Promise<unknown> | unknown;
+}): void {
+  challengeSigner = opts.signChallenge;
+  offlineHooks = { setIdentity: opts.setOfflineIdentity, clear: opts.clearOfflineActions };
+}
+
+const session = createSessionClient({
+  apiUrl: API_URL,
+  fetchImpl: (input, init) => (init === undefined ? fetch(input) : fetch(input, init)),
+  signChallenge: (challenge, address) => {
+    if (!challengeSigner) throw new Error("Connect a wallet before signing in");
+    return challengeSigner(challenge, address);
+  },
+  onStateChange: (state) => {
+    const identity = state.status === "authenticated" ? state.address : null;
+    setRedemptionOfflineIdentity(identity);
+    offlineHooks.setIdentity?.(identity);
+  },
+  onSignOut: async (identity) => {
+    await clearQueuedRedemptionsForIdentity(identity);
+    await offlineHooks.clear?.(identity);
+  },
+});
+
+export async function startSession(address: string) {
+  return session.authenticate(address);
+}
+
+export function signOutSession(): Promise<void> {
+  return session.signOut();
+}
+
+export function getSessionState(): SessionState {
+  return session.getState();
+}
+
+export function subscribeSession(listener: (state: SessionState) => void): () => void {
+  return session.subscribe(listener);
+}
 
 /** Mirrors api/src/db/../stellar/client.ts's Commitment (via server.ts's
  * serializeCommitment) -- every bigint on the chain type comes back as a
@@ -126,7 +180,7 @@ async function toApiError(path: string, res: Response): Promise<ApiError> {
 async function get<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await withRetry(() => fetch(`${API_URL}${path}`));
+    res = await withRetry(() => session.authorizedFetch(`${API_URL}${path}`));
   } catch (err) {
     if (err instanceof TypeError) throw new OfflineRedemptionError(err.message, { cause: err });
     throw err;
@@ -139,7 +193,7 @@ async function get<T>(path: string): Promise<T> {
 
 async function post<T>(path: string, body: unknown, opts: { retry?: boolean } = {}): Promise<T> {
   const send = () =>
-    fetch(`${API_URL}${path}`, {
+    session.authorizedFetch(`${API_URL}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -373,4 +427,57 @@ export function refreshReadyProposalXdr(contractId: string, proposalId: string):
     `/commitments/${encodeURIComponent(contractId)}/tx/propose/${encodeURIComponent(proposalId)}/refresh-ready`,
     {},
   );
+}
+
+// ---- Web Push subscriptions and preferences (issue #624) ----
+
+export const PUSH_EVENTS = [
+  "delivery_confirmed",
+  "settlement_complete",
+  "advance_released",
+  "dispute_flagged",
+  "dispute_resolved",
+  "over_delivery_offer",
+] as const;
+export type PushEvent = (typeof PUSH_EVENTS)[number];
+export type PushPreferences = Record<PushEvent, boolean>;
+
+export function getPushPublicKey(): Promise<{ publicKey: string | null }> {
+  return get<{ publicKey: string | null }>("/push/public-key");
+}
+
+export function savePushSubscription(
+  party: string,
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+): Promise<{ ok: boolean }> {
+  return post<{ ok: boolean }>("/push/subscriptions", { party, subscription });
+}
+
+export function removePushSubscription(party: string, endpoint: string): Promise<{ ok: boolean; removed: boolean }> {
+  const res = session.authorizedFetch(`${API_URL}/push/subscriptions`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ party, endpoint }),
+  });
+  return res.then(async (r) => {
+    if (!r.ok) throw await toApiError("/push/subscriptions", r);
+    return r.json() as Promise<{ ok: boolean; removed: boolean }>;
+  });
+}
+
+export function getPushPreferences(party: string): Promise<{ preferences: PushPreferences }> {
+  return get<{ preferences: PushPreferences }>(`/push/preferences?party=${encodeURIComponent(party)}`);
+}
+
+export async function updatePushPreferences(
+  party: string,
+  preferences: Partial<PushPreferences>,
+): Promise<{ preferences: PushPreferences }> {
+  const res = await session.authorizedFetch(`${API_URL}/push/preferences`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ party, preferences }),
+  });
+  if (!res.ok) throw await toApiError("/push/preferences", res);
+  return res.json() as Promise<{ preferences: PushPreferences }>;
 }
