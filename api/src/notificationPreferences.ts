@@ -39,7 +39,7 @@ export interface ResolvedNotificationPreference {
 const CRITICAL_EVENTS: ReadonlySet<SmsEventKey> = new Set<SmsEventKey>([
   "advance_released",
   "settlement_complete",
-  "dispute_opened",
+  "dispute_flagged",
   "dispute_resolved",
 ]);
 

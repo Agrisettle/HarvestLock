@@ -60,7 +60,7 @@ describe("notificationPreferences (#549)", () => {
   it("overrides quiet hours for critical payout and dispute alerts", () => {
     expect(isCriticalNotificationEvent("advance_released")).toBe(true);
     expect(isCriticalNotificationEvent("settlement_complete")).toBe(true);
-    expect(isCriticalNotificationEvent("dispute_opened")).toBe(true);
+    expect(isCriticalNotificationEvent("dispute_flagged")).toBe(true);
     expect(isCriticalNotificationEvent("dispute_resolved")).toBe(true);
     expect(isCriticalNotificationEvent("checkpoint_marked")).toBe(false);
 
@@ -79,7 +79,7 @@ describe("notificationPreferences (#549)", () => {
         recipientId: "member-1",
         quietHours: { startHour: 22, endHour: 6, utcOffsetMinutes: 0 },
       },
-      eventKey: "dispute_opened",
+      eventKey: "dispute_flagged",
       now: new Date("2026-12-21T23:30:00Z"),
     });
     expect(dispute.suppressedByQuietHours).toBe(false);
