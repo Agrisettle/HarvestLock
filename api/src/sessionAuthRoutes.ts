@@ -58,7 +58,7 @@ async function issueSession(publicKey: string, now = new Date()): Promise<Issued
   };
 }
 
-async function walletSessionFromRequest(req: FastifyRequest): Promise<{ publicKey: string; expiresAt: Date }> {
+export async function walletSessionFromRequest(req: FastifyRequest): Promise<{ publicKey: string; expiresAt: Date }> {
   const token = bearerToken(req);
   if (!token) throw new HttpError(401, "session token required");
   const { rows } = await pool.query<{ public_key: string; access_expires_at: Date }>(

@@ -36,6 +36,7 @@ export interface PendingAuthEntry {
   /** null for a source_account entry — auto-satisfied by the proposer's own classic signature, never needs explicit signing. */
   address: string | null;
   entryXdr: string;
+  signedEntryXdr?: string | null;
 }
 
 export interface ProposalPieces {
@@ -67,7 +68,7 @@ function addressCredentials(credentials: xdr.SorobanCredentials): { isV2: boolea
   }
 }
 
-function setAuthEntryExpiration(entry: xdr.SorobanAuthorizationEntry, validUntilLedgerSeq: number): xdr.SorobanAuthorizationEntry {
+export function setAuthEntryExpiration(entry: xdr.SorobanAuthorizationEntry, validUntilLedgerSeq: number): xdr.SorobanAuthorizationEntry {
   const credentials = entry.credentials;
   if (credentials.type === "sorobanCredentialsSourceAccount") {
     return entry;
@@ -83,6 +84,11 @@ function setAuthEntryExpiration(entry: xdr.SorobanAuthorizationEntry, validUntil
     ? xdr.SorobanCredentials.sorobanCredentialsAddressV2(newAddrCreds)
     : xdr.SorobanCredentials.sorobanCredentialsAddress(newAddrCreds);
   return new xdr.SorobanAuthorizationEntry({ credentials: newCredentials, rootInvocation: entry.rootInvocation });
+}
+
+export function authEntryAddress(entry: xdr.SorobanAuthorizationEntry): string | null {
+  if (entry.credentials.type === "sorobanCredentialsSourceAccount") return null;
+  return Address.fromScAddress(addressCredentials(entry.credentials).addr.address).toString();
 }
 
 /** How far out to set each entry's signature expiration — generous, since two separate humans coordinating a cancellation could realistically take hours, not seconds. ~5s/ledger close time, so this is roughly a day. */
@@ -153,24 +159,36 @@ export async function finalizeMultiPartyProposal(opts: {
   sorobanDataXdr: string;
   entries: { address: string | null; entryXdr: string; signedEntryXdr: string | null }[];
 }): Promise<string> {
-  const auth = opts.entries.map((e) => {
-    if (e.address === null) {
-      return xdr.SorobanAuthorizationEntry.fromXDR(e.entryXdr, "base64");
-    }
-    if (!e.signedEntryXdr) {
-      throw new Error(`entry for ${e.address} is not signed yet`);
-    }
-    return xdr.SorobanAuthorizationEntry.fromXDR(e.signedEntryXdr, "base64");
+  return finalizeMultiOperationProposal({
+    sourcePublicKey: opts.sourcePublicKey,
+    sorobanDataXdr: opts.sorobanDataXdr,
+    operations: [{ functionXdr: opts.funcXdr, entries: opts.entries }],
   });
-  const func = xdr.HostFunction.fromXDR(opts.funcXdr, "base64");
+}
 
-  // A fresh account fetch, not a cached one from propose time -- propose
-  // and finalize can be arbitrarily far apart (the whole point of this
-  // feature), so the proposer's sequence number may have moved.
+export async function finalizeMultiOperationProposal(opts: {
+  sourcePublicKey: string;
+  sorobanDataXdr: string;
+  operations: { functionXdr: string; entries: PendingAuthEntry[] }[];
+}): Promise<string> {
+  const operations = opts.operations.map(({ functionXdr, entries }) => {
+    const auth = entries.map((entry) => {
+      if (entry.address === null) return xdr.SorobanAuthorizationEntry.fromXDR(entry.entryXdr, "base64");
+      if (!entry.signedEntryXdr) throw new Error(`entry for ${entry.address} is not signed yet`);
+      return xdr.SorobanAuthorizationEntry.fromXDR(entry.signedEntryXdr, "base64");
+    });
+    return Operation.invokeHostFunction({
+      func: xdr.HostFunction.fromXDR(functionXdr, "base64"),
+      auth,
+    });
+  });
+
+  // A fresh account fetch, not a cached one from propose time, since the
+  // proposer may have submitted other transactions while signatures were gathered.
   const account = await withRetry(() => server.getAccount(opts.sourcePublicKey));
-  const op = Operation.invokeHostFunction({ func, auth });
-  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase })
-    .addOperation(op)
+  const builder = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase });
+  for (const operation of operations) builder.addOperation(operation);
+  const tx = builder
     .setSorobanData(opts.sorobanDataXdr)
     .setTimeout(300)
     .build();
