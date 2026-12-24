@@ -20,9 +20,54 @@ export const API_OPERATIONS = [
     "path": "/version"
   },
   {
-    "operationId": "getImpactStats",
+    "operationId": "getFeatureFlags",
     "method": "GET",
-    "path": "/stats"
+    "path": "/feature-flags"
+  },
+  {
+    "operationId": "listAdminFeatureFlags",
+    "method": "GET",
+    "path": "/admin/feature-flags"
+  },
+  {
+    "operationId": "updateAdminFeatureFlag",
+    "method": "PATCH",
+    "path": "/admin/feature-flags/{key}"
+  },
+  {
+    "operationId": "getVoucherElection",
+    "method": "GET",
+    "path": "/commitments/{contractId}/voucher-election/{tranche}"
+  },
+  {
+    "operationId": "setVoucherElection",
+    "method": "POST",
+    "path": "/commitments/{contractId}/voucher-election/{tranche}"
+  },
+  {
+    "operationId": "issueVoucherBatch",
+    "method": "POST",
+    "path": "/commitments/{contractId}/voucher-batches/{tranche}/issue"
+  },
+  {
+    "operationId": "createSupplier",
+    "method": "POST",
+    "path": "/suppliers"
+  },
+  {
+    "operationId": "listSupplierRedemptions",
+    "method": "GET",
+    "path": "/suppliers/{supplierId}/redemptions"
+  },
+  {
+    "operationId": "redeemVoucher",
+    "method": "POST",
+    "path": "/suppliers/{supplierId}/redemptions"
+  },
+  {
+    "operationId": "buildSupplierPayment",
+    "method": "POST",
+    "path": "/suppliers/{supplierId}/payments/build"
   },
   {
     "operationId": "deployCommitment",

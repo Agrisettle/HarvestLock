@@ -5,6 +5,8 @@ import {
   type AdminActor,
   type AdminRole,
 } from "./audit.js";
+import { BadRequestError } from "../errors.js";
+import type { FeatureFlagStore } from "../featureFlags.js";
 
 const VALID_ROLES = new Set<AdminRole>(["auditor", "operator", "superadmin"]);
 
@@ -54,7 +56,7 @@ function getActor(req: FastifyRequest): AdminActor {
   return (req as FastifyRequest & { adminActor: AdminActor }).adminActor;
 }
 
-export function registerAdminRoutes(app: FastifyInstance): void {
+export function registerAdminRoutes(app: FastifyInstance, featureFlagStore?: FeatureFlagStore): void {
   const readGuard = requireRole(["auditor", "operator", "superadmin"]);
   const writeGuard = requireRole(["operator", "superadmin"]);
 
@@ -74,6 +76,74 @@ export function registerAdminRoutes(app: FastifyInstance): void {
       admin.get("/audit-log", { preHandler: readGuard }, async () => ({
         items: getAuditLog(),
       }));
+
+      if (featureFlagStore) {
+        admin.get<{ Querystring: { organisationId?: string } }>(
+          "/feature-flags",
+          { preHandler: readGuard },
+          async (req) => {
+            const rawOrganisationId: unknown = req.query.organisationId;
+            if (rawOrganisationId !== undefined && typeof rawOrganisationId !== "string") {
+              throw new BadRequestError("organisationId must be a string");
+            }
+            const organisationId =
+              typeof rawOrganisationId === "string" ? rawOrganisationId.trim() : undefined;
+            if (rawOrganisationId !== undefined && (!organisationId || organisationId.length > 200)) {
+              throw new BadRequestError("organisationId must be a non-empty string of at most 200 characters");
+            }
+            return { items: await featureFlagStore.list(organisationId) };
+          },
+        );
+
+        admin.patch<{
+          Params: { key: string };
+          Body: { defaultEnabled?: unknown; organisationId?: unknown; enabled?: unknown };
+        }>(
+          "/feature-flags/:key",
+          { preHandler: writeGuard },
+          async (req) => {
+            const { defaultEnabled, organisationId, enabled } = req.body ?? {};
+            const actor = getActor(req);
+            if (typeof defaultEnabled === "boolean" && organisationId === undefined && enabled === undefined) {
+              const { result, auditEntry } = await executeAuditedAdminAction(
+                actor,
+                "set_feature_flag_default",
+                "feature_flag",
+                req.params.key,
+                { enabled: defaultEnabled },
+                () => featureFlagStore.setDefault(req.params.key, defaultEnabled, actor.id),
+              );
+              return { flag: result, auditId: auditEntry.id };
+            }
+            if (
+              defaultEnabled === undefined &&
+              typeof organisationId === "string" &&
+              organisationId.trim().length > 0 &&
+              (typeof enabled === "boolean" || enabled === null)
+            ) {
+              const normalisedOrganisationId = organisationId.trim();
+              const { result, auditEntry } = await executeAuditedAdminAction(
+                actor,
+                "set_feature_flag_target",
+                "feature_flag",
+                `${req.params.key}:${normalisedOrganisationId}`,
+                { organisationId: normalisedOrganisationId, enabled },
+                () =>
+                  featureFlagStore.setOrganisationOverride(
+                    req.params.key,
+                    normalisedOrganisationId,
+                    enabled,
+                    actor.id,
+                  ),
+              );
+              return { flag: result, auditId: auditEntry.id };
+            }
+            throw new BadRequestError(
+              "provide either defaultEnabled, or organisationId with enabled (boolean or null)",
+            );
+          },
+        );
+      }
 
       // Audited mutating actions
       admin.post<{ Params: { address: string }; Body: { notes?: string } }>(
