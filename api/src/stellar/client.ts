@@ -287,6 +287,28 @@ export interface AllocationMember {
   share_bps: number;
 }
 
+export interface ReceivableAssignment {
+  lender: string;
+  amount_cap: bigint;
+  paid: bigint;
+}
+
+export interface ReceivableView {
+  min: bigint;
+  max: bigint | null;
+  settled: bigint;
+  assigned_to: string | null;
+  at_risk_reasons: string[];
+}
+
+export async function getReceivable(contractId: string): Promise<ReceivableAssignment | null> {
+  return (await simulateRead(contractId, "get_receivable")) as ReceivableAssignment | null;
+}
+
+export async function getReceivableView(contractId: string): Promise<ReceivableView> {
+  return (await simulateRead(contractId, "get_receivable_view")) as ReceivableView;
+}
+
 /**
  * Mirrors the contract's `get_allocation`. Throws (AllocationNotSet,
  * contract error #23) if `set_allocation` has never been called for this

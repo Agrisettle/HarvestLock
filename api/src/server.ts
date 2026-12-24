@@ -150,6 +150,7 @@ import { drainEventHooks, registerEventHooks } from "./events/hooks.js";
 import { registerStreamRoutes } from "./events/stream.js";
 import { registerWebhookRoutes } from "./webhooks/routes.js";
 import { registerDeadlineContactRoutes } from "./deadlineRoutes.js";
+import { registerReceivablesRoutes } from "./receivablesRoutes.js";
 
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import { recoveryRoutes, processRecoveryTimeLocks } from "./recoveryRoutes.js";
@@ -1184,6 +1185,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
   // from the deployer, which also pays for every read simulation.
   registerSponsor(app);
   registerPayoutRoutes(app);
+  registerReceivablesRoutes(app, kyb);
   registerSdpWebhookRoutes(app);
   registerSmsWebhookRoutes(app);
   registerUssdRoutes(app);
