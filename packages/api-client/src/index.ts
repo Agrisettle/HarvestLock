@@ -8,6 +8,13 @@ export interface ApiClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+export type FeatureFlagName = "rungs" | "vouchers" | "sdp_payouts" | "yield";
+export type FeatureFlagValues = Readonly<Record<string, boolean>>;
+
+export function isFeatureEnabled(flags: FeatureFlagValues, key: string): boolean {
+  return flags[key] === true;
+}
+
 export function buildOperationPath(pathTemplate: string, params: Record<string, string> = {}): string {
   return pathTemplate.replace(/\{([^}]+)\}/g, (_, key: string) => {
     const value = params[key];
@@ -62,5 +69,13 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     return json as TResponse;
   }
 
-  return { call };
+  return {
+    call,
+    async getFeatureFlags(organisationId?: string): Promise<FeatureFlagValues> {
+      const { flags } = await call<{ flags: FeatureFlagValues }>("getFeatureFlags", {
+        query: { organisationId },
+      });
+      return flags;
+    },
+  };
 }

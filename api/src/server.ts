@@ -151,6 +151,8 @@ import { registerStreamRoutes } from "./events/stream.js";
 import { registerWebhookRoutes } from "./webhooks/routes.js";
 import { registerDeadlineContactRoutes } from "./deadlineRoutes.js";
 import { registerReceivablesRoutes } from "./receivablesRoutes.js";
+import { registerFeatureFlagRoutes } from "./featureFlagRoutes.js";
+import { postgresFeatureFlagStore } from "./db/featureFlags.js";
 
 import { buildMultiPartyProposal, finalizeMultiPartyProposal } from "./stellar/multiParty.js";
 import { recoveryRoutes, processRecoveryTimeLocks } from "./recoveryRoutes.js";
@@ -1032,6 +1034,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
 
   app.register(
     async (app) => {
+  registerFeatureFlagRoutes(app, postgresFeatureFlagStore);
   app.post<{
     Params: { contractId: string; tranche: string };
     Body: { voucherBps: number; categorySplits: unknown[] };
@@ -2788,7 +2791,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
     log: (err, msg) => app.log.warn({ err }, msg),
   });
 
-  registerAdminRoutes(app);
+  registerAdminRoutes(app, postgresFeatureFlagStore);
 
   app.addHook("onClose", async () => {
     // Let in-flight event fan-out finish while the pool is still open,

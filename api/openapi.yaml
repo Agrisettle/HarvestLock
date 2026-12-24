@@ -41,6 +41,73 @@ paths:
                 properties:
                   commitSha: { type: string }
                   buildTimestamp: { type: string, format: date-time }
+  /feature-flags:
+    get:
+      operationId: getFeatureFlags
+      summary: Evaluate feature flags for an organisation
+      parameters:
+        - name: organisationId
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: Effective feature flag values; unknown flags are disabled.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [flags]
+                properties:
+                  flags:
+                    type: object
+                    additionalProperties: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /admin/feature-flags:
+    get:
+      operationId: listAdminFeatureFlags
+      summary: List feature flags and their organisation overrides
+      parameters:
+        - name: organisationId
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200': { description: Feature flags and optional organisation targeting }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/feature-flags/{key}:
+    patch:
+      operationId: updateAdminFeatureFlag
+      summary: Change a default or organisation-specific feature flag value
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [defaultEnabled]
+                  properties:
+                    defaultEnabled: { type: boolean }
+                - type: object
+                  required: [organisationId, enabled]
+                  properties:
+                    organisationId: { type: string }
+                    enabled: { type: [boolean, "null"] }
+      responses:
+        '200': { description: Feature flag updated and audited }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /commitments/{contractId}/voucher-election/{tranche}:
     parameters:
       - $ref: '#/components/parameters/contractId'
