@@ -463,5 +463,16 @@
   "allocationPreview.scenario.partialDelivery": "Partial delivery (90%)",
   "allocationPreview.scenario.gradeDowngrade": "Grade downgrade (80%)",
   "allocationPreview.cooperativeKeeps": "Cooperative keeps (rounding)",
-  "allocationPreview.remainderTag": "(+1 rounding unit)"
+  "allocationPreview.remainderTag": "(+1 rounding unit)",
+  "break.region": "Break clause",
+  "break.penalty": "Exiting early costs {penalty} ({percent}% of {base}).",
+  "break.until": "Available until {date}.",
+  "break.mismatch": "The quoted penalty does not match the contract calculation, so exit is disabled. Reload and try again.",
+  "break.exit": "Exit this commitment early",
+  "break.reasonLabel": "Why are you exiting? The other party will be told.",
+  "break.reasonAria": "Reason for exit",
+  "break.reasonShort": "Give a reason of at least {min} characters.",
+  "break.exiting": "Exiting…",
+  "break.confirm": "Confirm exit and pay {penalty}",
+  "break.keep": "Keep the commitment"
 }

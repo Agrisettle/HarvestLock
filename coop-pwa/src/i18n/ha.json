@@ -462,5 +462,16 @@
   "allocationPreview.scenario.partialDelivery": "Isarwa ta sashe (90%)",
   "allocationPreview.scenario.gradeDowngrade": "Raguwar aji (80%)",
   "allocationPreview.cooperativeKeeps": "Haɗin gwiwa ya riƙe (zagayawa)",
-  "allocationPreview.remainderTag": "(+1 naúrar zagayawa)"
+  "allocationPreview.remainderTag": "(+1 naúrar zagayawa)",
+  "break.region": "Sashen fita",
+  "break.penalty": "Fita da wuri yana kashe {penalty} ({percent}% na {base}).",
+  "break.until": "Akwai har zuwa {date}.",
+  "break.mismatch": "Tarar da aka nuna ba ta dace da lissafin kwangila ba, don haka an kashe fita. Sake lodawa.",
+  "break.exit": "Fita daga wannan alkawari da wuri",
+  "break.reasonLabel": "Me ya sa kake fita? Za a gaya wa ɗayan bangaren.",
+  "break.reasonAria": "Dalilin fita",
+  "break.reasonShort": "Ba da dalili na akalla haruffa {min}.",
+  "break.exiting": "Ana fita…",
+  "break.confirm": "Tabbatar da fita ka biya {penalty}",
+  "break.keep": "Ci gaba da alkawarin"
 }

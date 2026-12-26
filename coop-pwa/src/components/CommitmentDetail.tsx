@@ -3,6 +3,7 @@ import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { actionsOf, useAvailableActions } from "../availableActions";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
+import { BreakClauseSection } from "./BreakClauseSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
@@ -131,6 +132,7 @@ export function CommitmentDetail({
       </div>
 
       <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} onCancelled={onCancelled} />
+      <BreakClauseSection contractId={contractId} walletAddress={walletAddress} onExited={onCancelled} />
       <ReassignBuyerSection
         commitment={commitment}
         contractId={contractId}
