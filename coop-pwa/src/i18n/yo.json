@@ -462,5 +462,16 @@
   "allocationPreview.scenario.partialDelivery": "Ìfidásí apá kan (90%)",
   "allocationPreview.scenario.gradeDowngrade": "Ìdinkù ìwọ̀n (80%)",
   "allocationPreview.cooperativeKeeps": "Ẹgbẹ́ dá dúró (yíyíká)",
-  "allocationPreview.remainderTag": "(+1 ẹ̀ka yíyíká)"
+  "allocationPreview.remainderTag": "(+1 ẹ̀ka yíyíká)",
+  "break.region": "Àdéhùn ìjáde",
+  "break.penalty": "Jíjáde ní kùtùkùtù ná {penalty} ({percent}% ti {base}).",
+  "break.until": "Wà títí di {date}.",
+  "break.mismatch": "Owó ìjìyà tí a fihàn kò báramu pẹ̀lú ìṣirò àdéhùn, nítorí náà a ti pa ìjáde. Tún gbé e wọlé.",
+  "break.exit": "Jáde nínú ìlérí yìí ní kùtùkùtù",
+  "break.reasonLabel": "Kí ló dé tí o fi ń jáde? A ó sọ fún ẹ̀gbẹ́ kejì.",
+  "break.reasonAria": "Ìdí ìjáde",
+  "break.reasonShort": "Fúnni ní ìdí tí kò dín ní àmì {min}.",
+  "break.exiting": "Ń jáde…",
+  "break.confirm": "Jẹ́rìí ìjáde kí o sì san {penalty}",
+  "break.keep": "Pa ìlérí mọ́"
 }

@@ -121,7 +121,10 @@ beforeEach(() => {
           : // MediationThread (#582) reads /mediation for a disputed commitment, same reasoning.
             String(url).endsWith("/mediation")
             ? Promise.resolve(jsonResponse({ disputed: false, disputeDeadline: null, entries: [] }))
-            : fetchMock(url, init),
+            : // BreakClauseSection (#628) reads /break; none of these deals has a break clause.
+              String(url).endsWith("/break")
+              ? Promise.resolve(jsonResponse({ terms: null }))
+              : fetchMock(url, init),
       () => allowedActions,
     ),
   );
