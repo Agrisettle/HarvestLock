@@ -1,6 +1,7 @@
 import type { AvailableActionsResponse } from "./availableActions";
 import { withRetry } from "./retry";
 import { createSessionClient, isSessionExpiredError, SessionExpiredError, type SessionState } from "../../packages/session/src/index";
+import type { BreakClauseTerms } from "../../packages/core/src/breakClause";
 
 export { isSessionExpiredError, SessionExpiredError };
 export type { SessionState };
@@ -690,4 +691,17 @@ export async function updatePushPreferences(
     throw new Error(`/push/preferences -> ${res.status}: ${body}`);
   }
   return res.json() as Promise<{ preferences: PushPreferences }>;
+}
+
+/** Break clause (#628): the terms while the option exists, and the exit itself. */
+export function getBreakClause(contractId: string): Promise<{ terms: BreakClauseTerms | null }> {
+  return get<{ terms: BreakClauseTerms | null }>(`/commitments/${encodeURIComponent(contractId)}/break`);
+}
+
+/** Exercises the break clause; the API notifies the counterparty with the reason. */
+export function exitBreakClause(
+  contractId: string,
+  body: { party: string; reason: string },
+): Promise<{ status: string }> {
+  return post<{ status: string }>(`/commitments/${encodeURIComponent(contractId)}/break`, body);
 }

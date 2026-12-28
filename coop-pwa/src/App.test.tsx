@@ -124,6 +124,8 @@ beforeEach(() => {
           ? Promise.resolve(jsonResponse({ transparencyRung: 1, coopMarginBps: 0, rung2CoopConsented: false, rung2BuyerConsented: false, rung2Active: false, totalMembers: 0, membersWithRoutes: 0, membersMissingRoutes: 0 }))
           : String(args[0]).endsWith("/oracle-config")
           ? Promise.resolve(jsonResponse({ config: null }))
+          : String(args[0]).endsWith("/break")
+          ? Promise.resolve(jsonResponse({ terms: null }))
           : String(args[0]).endsWith("/mediation")
             ? Promise.resolve(jsonResponse({ disputed: true, disputeDeadline: "1", entries: [] }))
             : (fetchMock as unknown as typeof fetch)(...args),

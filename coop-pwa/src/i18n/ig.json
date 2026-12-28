@@ -462,5 +462,16 @@
   "allocationPreview.scenario.partialDelivery": "Nnyefe akụkụ (90%)",
   "allocationPreview.scenario.gradeDowngrade": "Mbelata ogo (80%)",
   "allocationPreview.cooperativeKeeps": "Kọọpọreshọn na-ejide (mgbaka)",
-  "allocationPreview.remainderTag": "(+1 ngụkọta mgbaka)"
+  "allocationPreview.remainderTag": "(+1 ngụkọta mgbaka)",
+  "break.region": "Nkebi ọpụpụ",
+  "break.penalty": "Ịpụ ọsọ ọsọ na-efu {penalty} ({percent}% nke {base}).",
+  "break.until": "Dị ruo {date}.",
+  "break.mismatch": "Ntaramahụhụ egosiri adabaghị n'ọgụgụ nkwekọrịta, ya mere e kechiri ọpụpụ. Weghachite ma nwaa ọzọ.",
+  "break.exit": "Pụọ n'nkwekọrịta a ọsọ ọsọ",
+  "break.reasonLabel": "Gịnị mere i ji apụ? A ga-agwa akụkụ ọzọ.",
+  "break.reasonAria": "Ihe kpatara ọpụpụ",
+  "break.reasonShort": "Nye ihe kpatara opekata mpe mkpụrụedemede {min}.",
+  "break.exiting": "Na-apụ…",
+  "break.confirm": "Kwenye ọpụpụ ma kwụọ {penalty}",
+  "break.keep": "Debe nkwekọrịta"
 }

@@ -7,6 +7,8 @@
     ".": "./src/index.ts",
     "./amount": "./src/amount.ts",
     "./retry": "./src/retry.ts",
+    "./breakClause": "./src/breakClause.ts",
+    "./pullClaim": "./src/pullClaim.ts",
     "./a11y": "./src/a11y.ts"
   }
 }

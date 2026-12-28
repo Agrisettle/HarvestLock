@@ -59,7 +59,12 @@ function AppContent() {
   // Issue #623: inside the Android wrapper, ask the native plugin for periodic
   // background sync so queued offline actions flush even with no tab open.
   useEffect(() => {
-    if (isNativeAndroid()) void enableBackgroundSync(15);
+    // Only inside the native wrapper (it injects window.Capacitor), and loaded on
+    // demand so @capacitor/core stays out of the web bundle and its load budget.
+    if (!("Capacitor" in window)) return;
+    void import("./native").then((n) => {
+      if (n.isNativeAndroid()) void n.enableBackgroundSync(15);
+    });
   }, []);
   const [voiceEnabled, setVoiceEnabled] = useState(readVoiceModeEnabled);
   const [iconFirst, setIconFirst] = useState(readIconFirstLayout);
