@@ -41,7 +41,7 @@
     "@stellar/stellar-sdk": "^17.5.0",
     "dotenv": "^18.0.10",
     "fastify": "^5.12.10",
-    "intl-messageformat": "^12.2.2",
+    "intl-messageformat": "^13.0.0",
     "nodemailer": "^10.1.4",
     "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
