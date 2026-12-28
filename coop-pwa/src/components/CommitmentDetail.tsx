@@ -3,7 +3,6 @@ import type { CommitmentDetail as CommitmentDetailType } from "../api";
 import { actionsOf, useAvailableActions } from "../availableActions";
 import { StatusBadge } from "./StatusBadge";
 import { CancelSection } from "./CancelSection";
-import { BreakClauseSection } from "./BreakClauseSection";
 import { ReassignBuyerSection } from "./ReassignBuyerSection";
 import { DisputeSection } from "./DisputeSection";
 import { AllocationLedgerSection } from "./AllocationLedgerSection";
@@ -17,6 +16,9 @@ import { useI18n, type Translate, type TranslatePlural } from "../i18n";
 // primary claim action, and splitting them out of CommitmentDetail's own
 // chunk keeps them out of the initial JS budget (#563) even though
 // CommitmentDetail itself is statically imported from App.tsx.
+const BreakClauseSection = lazy(() =>
+  import("./BreakClauseSection").then((m) => ({ default: m.BreakClauseSection })),
+);
 const FxScenarioSection = lazy(() =>
   import("./FxScenarioSection").then((m) => ({ default: m.FxScenarioSection })),
 );
@@ -132,7 +134,9 @@ export function CommitmentDetail({
       </div>
 
       <CancelSection commitment={commitment} contractId={contractId} walletAddress={walletAddress} actions={actions} onCancelled={onCancelled} />
-      <BreakClauseSection contractId={contractId} walletAddress={walletAddress} onExited={onCancelled} />
+      <Suspense fallback={null}>
+        <BreakClauseSection contractId={contractId} walletAddress={walletAddress} onExited={onCancelled} />
+      </Suspense>
       <ReassignBuyerSection
         commitment={commitment}
         contractId={contractId}
